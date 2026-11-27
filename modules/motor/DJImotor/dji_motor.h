@@ -22,6 +22,7 @@
 #include "daemon.h"
 
 #define DJI_MOTOR_CNT 12
+#define DJI_M3508_MAX_CURRENT_COMMAND 16384U
 
 /* 滤波系数设置为1的时候即关闭滤波 */
 #define SPEED_SMOOTH_COEF 0.85f      // 最好大于0.85
@@ -63,6 +64,14 @@ typedef struct
     DaemonInstance* daemon;
     uint32_t feed_cnt;
     float dt;
+
+    uint16_t current_command_limit;
+    uint32_t feedback_timeout_ms;
+    uint32_t command_timeout_ms;
+    volatile uint32_t last_feedback_ms;
+    uint32_t last_command_ms;
+    volatile uint8_t feedback_seen;
+    volatile uint8_t drive_fault;
 } DJIMotorInstance;
 
 /**
@@ -82,6 +91,15 @@ typedef struct
  * @return DJIMotorInstance*
  */
 DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config);
+
+/* Initialize a C620-compatible wheel stopped, with feedback and current guards. */
+DJIMotorInstance *DJIMotorInitWheel(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms);
+uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor);
+
+/* Read and acknowledge an observed drive fault. Call with interrupts masked. */
+uint8_t DJIMotorTakeDriveFault(DJIMotorInstance *motor);
 
 /**
  * @brief 被application层的应用调用,给电机设定参考值.

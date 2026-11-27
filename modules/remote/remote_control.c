@@ -1,4 +1,5 @@
 #include "remote_control.h"
+#include "robot_def.h"
 #include "string.h"
 #include "bsp_usart.h"
 #include "memory.h"
@@ -11,20 +12,28 @@
 // 遥控器数据
 static RC_ctrl_t rc_ctrl[2];     //[0]:当前数据TEMP,[1]:上一次的数据LAST.用于按键持续按下和切换的判断
 static uint8_t rc_init_flag = 0; // 遥控器初始化标志位
+static uint8_t rc_has_frame;
+static uint32_t rc_last_frame_ms;
+static uint32_t rc_epoch;
 
 // 遥控器拥有的串口实例,因为遥控器是单例,所以这里只有一个,就不封装了
 static USARTInstance *rc_usart_instance;
 static DaemonInstance *rc_daemon_instance;
 
-/**
- * @brief 矫正遥控器摇杆的值,超过660或者小于-660的值都认为是无效值,置0
- *
- */
-static void RectifyRCjoystick()
+static uint8_t RCFrameFresh(uint32_t now)
 {
-    for (uint8_t i = 0; i < 5; ++i)
-        if (abs(*(&rc_ctrl[TEMP].rc.rocker_l_ + i)) > 660)
-            *(&rc_ctrl[TEMP].rc.rocker_l_ + i) = 0;
+    return rc_init_flag && rc_has_frame && DaemonIsOnline(rc_daemon_instance) &&
+           (uint32_t)(now - rc_last_frame_ms) < MC02_OPERATOR_TIMEOUT_MS;
+}
+
+static void RCInvalidate(void)
+{
+    if (rc_has_frame)
+    {
+        rc_has_frame = 0;
+        ++rc_epoch;
+        memset(rc_ctrl, 0, sizeof(rc_ctrl));
+    }
 }
 
 /**
@@ -32,18 +41,34 @@ static void RectifyRCjoystick()
  *
  * @param sbus_buf 接收buffer
  */
-static void sbus_to_rc(const uint8_t *sbus_buf)
+static uint8_t sbus_to_rc(const uint8_t *sbus_buf)
 {
-    // 摇杆,直接解算时减去偏置
-    rc_ctrl[TEMP].rc.rocker_r_ = ((sbus_buf[0] | (sbus_buf[1] << 8)) & 0x07ff) - RC_CH_VALUE_OFFSET;                              //!< Channel 0
-    rc_ctrl[TEMP].rc.rocker_r1 = (((sbus_buf[1] >> 3) | (sbus_buf[2] << 5)) & 0x07ff) - RC_CH_VALUE_OFFSET;                       //!< Channel 1
-    rc_ctrl[TEMP].rc.rocker_l_ = (((sbus_buf[2] >> 6) | (sbus_buf[3] << 2) | (sbus_buf[4] << 10)) & 0x07ff) - RC_CH_VALUE_OFFSET; //!< Channel 2
-    rc_ctrl[TEMP].rc.rocker_l1 = (((sbus_buf[4] >> 1) | (sbus_buf[5] << 7)) & 0x07ff) - RC_CH_VALUE_OFFSET;                       //!< Channel 3
-    rc_ctrl[TEMP].rc.dial = ((sbus_buf[16] | (sbus_buf[17] << 8)) & 0x07FF) - RC_CH_VALUE_OFFSET;                                 // 左侧拨轮
-    RectifyRCjoystick();
-    // 开关,0左1右
-    rc_ctrl[TEMP].rc.switch_right = ((sbus_buf[5] >> 4) & 0x0003);     //!< Switch right
-    rc_ctrl[TEMP].rc.switch_left = ((sbus_buf[5] >> 4) & 0x000C) >> 2; //!< Switch left
+    const uint16_t channels[] = {
+        (sbus_buf[0] | (sbus_buf[1] << 8)) & 0x07ff,
+        ((sbus_buf[1] >> 3) | (sbus_buf[2] << 5)) & 0x07ff,
+        ((sbus_buf[2] >> 6) | (sbus_buf[3] << 2) | (sbus_buf[4] << 10)) & 0x07ff,
+        ((sbus_buf[4] >> 1) | (sbus_buf[5] << 7)) & 0x07ff,
+    };
+    // Keep the existing assignment, which matches DJI's DBUS decoder example.
+    const uint8_t left = (sbus_buf[5] >> 6) & 0x03;
+    const uint8_t right = (sbus_buf[5] >> 4) & 0x03;
+    if (!left || !right || sbus_buf[12] > 1 || sbus_buf[13] > 1)
+        return 0;
+    for (uint8_t i = 0; i < 4; ++i)
+        if (channels[i] < RC_CH_VALUE_MIN || channels[i] > RC_CH_VALUE_MAX)
+            return 0;
+
+    rc_ctrl[TEMP].rc.rocker_r_ = (int16_t)(channels[0] - RC_CH_VALUE_OFFSET);
+    rc_ctrl[TEMP].rc.rocker_r1 = (int16_t)(channels[1] - RC_CH_VALUE_OFFSET);
+    rc_ctrl[TEMP].rc.rocker_l_ = (int16_t)(channels[2] - RC_CH_VALUE_OFFSET);
+    rc_ctrl[TEMP].rc.rocker_l1 = (int16_t)(channels[3] - RC_CH_VALUE_OFFSET);
+    // The official DBUS frame reserves these bytes. Keep the legacy dial extension
+    // available to older callers, with no role in the MVP's arming or stopping.
+    const uint16_t dial = (sbus_buf[16] | (sbus_buf[17] << 8)) & 0x07ff;
+    rc_ctrl[TEMP].rc.dial = dial >= RC_CH_VALUE_MIN && dial <= RC_CH_VALUE_MAX
+                              ? (int16_t)(dial - RC_CH_VALUE_OFFSET) : 0;
+    rc_ctrl[TEMP].rc.switch_left = left;
+    rc_ctrl[TEMP].rc.switch_right = right;
 
     // 鼠标解析
     rc_ctrl[TEMP].mouse.x = (sbus_buf[6] | (sbus_buf[7] << 8)); //!< Mouse X axis
@@ -52,7 +77,7 @@ static void sbus_to_rc(const uint8_t *sbus_buf)
     rc_ctrl[TEMP].mouse.press_r = sbus_buf[13];                 //!< Mouse Right Is Press ?
 
     //  位域的按键值解算,直接memcpy即可,注意小端低字节在前,即lsb在第一位,msb在最后
-    *(uint16_t *)&rc_ctrl[TEMP].key[KEY_PRESS] = (uint16_t)(sbus_buf[14] | (sbus_buf[15] << 8));
+    rc_ctrl[TEMP].key[KEY_PRESS].keys = (uint16_t)(sbus_buf[14] | (sbus_buf[15] << 8));
     if (rc_ctrl[TEMP].key[KEY_PRESS].ctrl) // ctrl键按下
         rc_ctrl[TEMP].key[KEY_PRESS_WITH_CTRL] = rc_ctrl[TEMP].key[KEY_PRESS];
     else
@@ -85,6 +110,7 @@ static void sbus_to_rc(const uint8_t *sbus_buf)
     }
 
     memcpy(&rc_ctrl[LAST], &rc_ctrl[TEMP], sizeof(RC_ctrl_t)); // 保存上一次的数据,用于按键持续按下和切换的判断
+    return 1;
 }
 
 /**
@@ -93,8 +119,20 @@ static void sbus_to_rc(const uint8_t *sbus_buf)
  */
 static void RemoteControlRxCallback()
 {
-    DaemonReload(rc_daemon_instance);         // 先喂狗
-    sbus_to_rc(rc_usart_instance->recv_buff); // 进行协议解析
+    if (!rc_init_flag)
+        return;
+    const uint32_t now = HAL_GetTick();
+    if (rc_has_frame && !RCFrameFresh(now))
+        RCInvalidate();
+    if (rc_usart_instance->recv_size != REMOTE_CONTROL_FRAME_SIZE ||
+        !sbus_to_rc(rc_usart_instance->recv_buff))
+    {
+        RCInvalidate();
+        return;
+    }
+    rc_last_frame_ms = now;
+    rc_has_frame = 1;
+    DaemonReload(rc_daemon_instance);
 }
 
 /**
@@ -103,9 +141,21 @@ static void RemoteControlRxCallback()
  */
 static void RCLostCallback(void *id)
 {
-    memset(rc_ctrl, 0, sizeof(rc_ctrl)); // 清空遥控器数据
-    USARTServiceInit(rc_usart_instance); // 尝试重新启动接收
-    LOGWARNING("[rc] remote control lost");
+    (void)id;
+    const uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    uint8_t lost = 0;
+    if (!DaemonIsOnline(rc_daemon_instance))
+    {
+        lost = rc_has_frame;
+        RCInvalidate();
+        USARTServiceInit(rc_usart_instance);
+    }
+    __set_PRIMASK(irq_state);
+    if (lost)
+    {
+        LOGWARNING("[rc] remote control lost");
+    }
 }
 
 RC_ctrl_t *RemoteControlInit(UART_HandleTypeDef *rc_usart_handle)
@@ -113,12 +163,15 @@ RC_ctrl_t *RemoteControlInit(UART_HandleTypeDef *rc_usart_handle)
     USART_Init_Config_s conf;
     conf.module_callback = RemoteControlRxCallback;
     conf.usart_handle = rc_usart_handle;
-    conf.recv_buff_size = REMOTE_CONTROL_FRAME_SIZE;
+    // Leave room for one extra byte so an overlong DMA burst cannot appear to
+    // be an exact frame just because the receive buffer filled.
+    conf.recv_buff_size = REMOTE_CONTROL_FRAME_SIZE + 1u;
     rc_usart_instance = USARTRegister(&conf);
 
     // 进行守护进程的注册,用于定时检查遥控器是否正常工作
     Daemon_Init_Config_s daemon_conf = {
-        .reload_count = 10, // 100ms未收到数据视为离线,遥控器的接收频率实际上是1000/14Hz(大约70Hz)
+        .reload_count = (MC02_OPERATOR_TIMEOUT_MS + MC02_DAEMON_TASK_DELAY_MS - 1) /
+                        MC02_DAEMON_TASK_DELAY_MS,
         .callback = RCLostCallback,
         .owner_id = NULL, // 只有1个遥控器,不需要owner_id
     };
@@ -130,7 +183,21 @@ RC_ctrl_t *RemoteControlInit(UART_HandleTypeDef *rc_usart_handle)
 
 uint8_t RemoteControlIsOnline()
 {
-    if (rc_init_flag)
-        return DaemonIsOnline(rc_daemon_instance);
-    return 0;
+    const uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    const uint8_t online = RCFrameFresh(HAL_GetTick());
+    __set_PRIMASK(irq_state);
+    return online;
+}
+
+uint8_t RemoteControlRead(RC_ctrl_t *sample, uint32_t *epoch)
+{
+    const uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    const uint8_t online = RCFrameFresh(HAL_GetTick());
+    if (online)
+        *sample = rc_ctrl[TEMP];
+    *epoch = rc_epoch;
+    __set_PRIMASK(irq_state);
+    return online;
 }

@@ -13,6 +13,148 @@
 #include "bsp_dwt.h"
 #include "bsp_log.h"
 
+#ifdef ONE_BOARD
+#include "operator_state.h"
+#if MC02_OPERATOR_USE_VTM
+#include "vtm_operator.h"
+#endif
+
+static Publisher_t *mvp_chassis_pub;
+static Subscriber_t *mvp_chassis_feed;
+static OperatorState_s operator_state;
+
+typedef struct
+{
+    uint32_t epoch;
+    uint8_t online;
+    uint8_t mode;
+    uint8_t neutral;
+    uint8_t stop_selected;
+    uint8_t run_selected;
+    uint8_t drive_ready;
+    uint8_t drive_enabled;
+    uint8_t wheel_online_mask;
+    uint8_t wheel_fault_latched;
+} OperatorDebug_s;
+
+volatile OperatorDebug_s mc02_operator_debug;
+
+#if !MC02_OPERATOR_USE_VTM
+enum
+{
+    DBUS_STICK_DEADBAND = MC02_OPERATOR_NEUTRAL_DEADBAND,
+    DBUS_STICK_RANGE = RC_CH_VALUE_MAX - RC_CH_VALUE_OFFSET,
+};
+_Static_assert(DBUS_STICK_DEADBAND >= 0 && DBUS_STICK_DEADBAND < DBUS_STICK_RANGE,
+               "Invalid DBUS stick deadband");
+
+static bool DBUSStickNeutral(int16_t value)
+{
+    return value >= -DBUS_STICK_DEADBAND && value <= DBUS_STICK_DEADBAND;
+}
+
+static float DBUSNormalizedAxis(int16_t value)
+{
+    if (DBUSStickNeutral(value))
+        return 0.0f;
+    const int16_t deadband = value > 0 ? DBUS_STICK_DEADBAND : -DBUS_STICK_DEADBAND;
+    return (float)(value - deadband) / (DBUS_STICK_RANGE - DBUS_STICK_DEADBAND);
+}
+#endif
+
+static OperatorPlanar_s ReadOperator(OperatorInput_s *input)
+{
+#if MC02_OPERATOR_USE_VTM
+    VtmOperatorSample_s remote = {0};
+    input->online = VtmOperatorRead(&remote);
+    input->epoch = remote.epoch;
+    if (!input->online || remote.paused || remote.mode == VTM_OPERATOR_MODE_S)
+        return (OperatorPlanar_s){0};
+    input->mode = 1;
+    input->stop_selected = remote.mode == VTM_OPERATOR_MODE_C;
+    input->run_selected = remote.mode == VTM_OPERATOR_MODE_N;
+    const uint8_t keys = remote.wasd & OPERATOR_WASD_MASK;
+    input->neutral = remote.sticks_neutral && keys == 0;
+    return OperatorWASD(keys);
+#else
+    RC_ctrl_t remote = {0};
+    input->online = RemoteControlRead(&remote, &input->epoch);
+    if (!input->online || switch_is_mid(remote.rc.switch_left))
+        return (OperatorPlanar_s){0};
+    const bool keyboard = switch_is_up(remote.rc.switch_left);
+    input->mode = keyboard ? 2 : 1;
+    input->stop_selected = switch_is_down(remote.rc.switch_right);
+    input->run_selected = switch_is_up(remote.rc.switch_right);
+    const uint8_t keys = remote.key[KEY_PRESS].keys & OPERATOR_WASD_MASK;
+    input->neutral = keys == 0 && DBUSStickNeutral(remote.rc.rocker_l_) &&
+                     DBUSStickNeutral(remote.rc.rocker_l1) && DBUSStickNeutral(remote.rc.rocker_r_) &&
+                     DBUSStickNeutral(remote.rc.rocker_r1);
+    if (keyboard)
+        return OperatorWASD(keys);
+    // Positive body X points forward, positive body Y points left.
+    return (OperatorPlanar_s){DBUSNormalizedAxis(remote.rc.rocker_r1),
+                              -DBUSNormalizedAxis(remote.rc.rocker_r_)};
+#endif
+}
+
+void RobotCMDInit(void)
+{
+#if MC02_OPERATOR_USE_VTM
+    if (!VtmOperatorInit(&huart10))
+    {
+        LOGWARNING("[cmd] VTM input unavailable");
+    }
+#else
+    (void)RemoteControlInit(&huart5);
+#endif
+    (void)VisionInit(&huart9); // Vision transport is telemetry only.
+    mvp_chassis_pub = PubRegister("chassis_cmd", sizeof(Chassis_Ctrl_Cmd_s));
+    mvp_chassis_feed = SubRegister("chassis_feed", sizeof(Chassis_Upload_Data_s));
+}
+
+void RobotCMDTask(void)
+{
+    OperatorInput_s input = {0};
+    const OperatorPlanar_s axis = ReadOperator(&input);
+    Chassis_Upload_Data_s feedback = {0};
+    const bool have_feedback = SubGetMessage(mvp_chassis_feed, &feedback);
+#if MC02_CHASSIS_PROFILE_CONFIRMED
+    const float limit = MC02_OPERATOR_MAX_LINEAR_MM_S;
+#else
+    const float limit = 0.0f;
+#endif
+    const bool drive_ready = have_feedback && !feedback.wheel_fault_latched &&
+                             feedback.wheel_online_mask == MC02_CHASSIS_ALL_WHEELS_MASK &&
+                             isfinite(limit) && limit > 0.0f;
+    const bool drive_enabled = OperatorUpdate(&operator_state, &input, drive_ready);
+    Chassis_Ctrl_Cmd_s command = {
+        .chassis_mode = CHASSIS_ZERO_FORCE,
+        .wheel_fault_clear = OperatorNeutralStop(&input),
+    };
+    if (drive_enabled)
+    {
+        const OperatorPlanar_s velocity = OperatorLimitPlanar(axis, limit);
+        command.vx = velocity.forward;
+        command.vy = velocity.left;
+        command.chassis_mode = CHASSIS_NO_FOLLOW;
+        command.drive_enabled = 1;
+    }
+    PubPushMessage(mvp_chassis_pub, &command);
+    mc02_operator_debug = (OperatorDebug_s){
+        .epoch = input.epoch,
+        .online = input.online,
+        .mode = input.mode,
+        .neutral = input.neutral,
+        .stop_selected = input.stop_selected,
+        .run_selected = input.run_selected,
+        .drive_ready = drive_ready,
+        .drive_enabled = drive_enabled,
+        .wheel_online_mask = feedback.wheel_online_mask,
+        .wheel_fault_latched = feedback.wheel_fault_latched,
+    };
+}
+
+#else // Original split-board command path.
 // 私有宏,自动将编码器转换成角度值
 #define YAW_ALIGN_ANGLE (YAW_CHASSIS_ALIGN_ECD * ECD_ANGLE_COEF_DJI) // 对齐时的角度,0-360
 #define PTICH_HORIZON_ANGLE (PITCH_HORIZON_ECD * ECD_ANGLE_COEF_DJI) // pitch水平时电机的角度,0-360
@@ -312,3 +454,4 @@ void RobotCMDTask()
     PubPushMessage(shoot_cmd_pub, (void *)&shoot_cmd_send);
     PubPushMessage(gimbal_cmd_pub, (void *)&gimbal_cmd_send);
 }
+#endif // ONE_BOARD

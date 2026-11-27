@@ -2,6 +2,7 @@
 #include "general_def.h"
 #include "bsp_dwt.h"
 #include "bsp_log.h"
+#include <math.h>
 
 static uint8_t idx = 0; // register idx,是该文件的全局电机索引,在注册时使用
 /* DJI电机的实例,此处仅保存指针,内存的分配将通过电机实例初始化时通过malloc()进行 */
@@ -161,6 +162,9 @@ static void DecodeDJIMotor(CANInstance *_instance)
     DJIMotorInstance *motor = (DJIMotorInstance *)_instance->id;
     DJI_Motor_Measure_s *measure = &motor->measure; // measure要多次使用,保存指针减小访存开销
 
+    if (motor->feedback_timeout_ms != 0 && (_instance->rx_len != 8 || rxbuff[0] >= 32U))
+        return;
+
     DaemonReload(motor->daemon);
     motor->dt = DWT_GetDeltaT(&motor->feed_cnt);
 
@@ -180,6 +184,14 @@ static void DecodeDJIMotor(CANInstance *_instance)
     else if (measure->ecd - measure->last_ecd < -4096)
         measure->total_round++;
     measure->total_angle = measure->total_round * 360 + measure->angle_single_round;
+    if (motor->feedback_timeout_ms != 0)
+    {
+        const uint32_t now = HAL_GetTick();
+        if (motor->feedback_seen && (uint32_t)(now - motor->last_feedback_ms) >= motor->feedback_timeout_ms)
+            motor->drive_fault = 1U;
+        motor->last_feedback_ms = now;
+        motor->feedback_seen = 1U;
+    }
 }
 
 static void DJIMotorLostCallback(void *motor_ptr)
@@ -190,14 +202,21 @@ static void DJIMotorLostCallback(void *motor_ptr)
 }
 
 // 电机初始化,返回一个电机实例
-DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config)
+static DJIMotorInstance *InitMotor(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms)
 {
     DJIMotorInstance *instance = (DJIMotorInstance *)malloc(sizeof(DJIMotorInstance));
+    if (instance == NULL)
+        return NULL;
     memset(instance, 0, sizeof(DJIMotorInstance));
 
     // motor basic setting 电机基本设置
     instance->motor_type = config->motor_type;                         // 6020 or 2006 or 3508
     instance->motor_settings = config->controller_setting_init_config; // 正反转,闭环类型等
+    instance->current_command_limit = current_limit;
+    instance->feedback_timeout_ms = feedback_timeout_ms;
+    instance->command_timeout_ms = command_timeout_ms;
 
     // motor controller init 电机控制器初始化
     PIDInit(&instance->motor_controller.current_PID, &config->controller_param_init_config.current_PID);
@@ -225,9 +244,43 @@ DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config)
     };
     instance->daemon = DaemonRegister(&daemon_config);
 
-    DJIMotorEnable(instance);
+    if (feedback_timeout_ms != 0)
+        DJIMotorStop(instance);
+    else
+        DJIMotorEnable(instance);
     dji_motor_instance[idx++] = instance;
     return instance;
+}
+
+DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config)
+{
+    return InitMotor(config, 0, 0, 0);
+}
+
+DJIMotorInstance *DJIMotorInitWheel(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms)
+{
+    if (idx >= DJI_MOTOR_CNT || config->motor_type != M3508 ||
+        config->can_init_config.tx_id < 1 || config->can_init_config.tx_id > 4 || current_limit == 0 ||
+        current_limit > DJI_M3508_MAX_CURRENT_COMMAND || feedback_timeout_ms == 0 || command_timeout_ms == 0)
+        return NULL;
+    return InitMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms);
+}
+
+uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor)
+{
+    if (!motor->feedback_seen)
+        return 0;
+    const uint32_t last_feedback_ms = motor->last_feedback_ms;
+    return (uint32_t)(HAL_GetTick() - last_feedback_ms) < motor->feedback_timeout_ms;
+}
+
+uint8_t DJIMotorTakeDriveFault(DJIMotorInstance *motor)
+{
+    const uint8_t fault = motor->drive_fault;
+    motor->drive_fault = 0;
+    return fault;
 }
 
 /* 电流只能通过电机自带传感器监测,后续考虑加入力矩传感器应变片等 */
@@ -261,6 +314,48 @@ void DJIMotorOuterLoop(DJIMotorInstance *motor, Closeloop_Type_e outer_loop)
 void DJIMotorSetRef(DJIMotorInstance *motor, float ref)
 {
     motor->motor_controller.pid_ref = ref;
+    if (motor->command_timeout_ms != 0)
+        motor->last_command_ms = HAL_GetTick();
+}
+
+static uint8_t WheelIsInhibited(DJIMotorInstance *motor)
+{
+    if (motor->stop_flag == MOTOR_STOP)
+        return 1U;
+    const uint32_t last_command_ms = motor->last_command_ms;
+    if (!DJIMotorFeedbackOnline(motor) ||
+        (uint32_t)(HAL_GetTick() - last_command_ms) >= motor->command_timeout_ms)
+        motor->drive_fault = 1U;
+    return motor->drive_fault;
+}
+
+static void QueueWheelGroup(uint8_t group)
+{
+    CANInstance *sender = &sender_assignment[group];
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+
+    // A task can stop the wheels, or feedback can expire, while the frame is being prepared.
+    for (size_t i = 0; i < idx; ++i)
+    {
+        DJIMotorInstance *motor = dji_motor_instance[i];
+        if (motor->sender_group == group && motor->feedback_timeout_ms != 0 && WheelIsInhibited(motor))
+        {
+            memset(sender->tx_buff, 0, sizeof(sender->tx_buff));
+            break;
+        }
+    }
+
+    if (!CANTransmit(sender, 0.0f))
+    {
+        for (size_t i = 0; i < idx; ++i)
+        {
+            DJIMotorInstance *motor = dji_motor_instance[i];
+            if (motor->sender_group == group && motor->feedback_timeout_ms != 0)
+                motor->drive_fault = 1U;
+        }
+    }
+    __set_PRIMASK(interrupt_mask);
 }
 
 // 为所有电机实例计算三环PID,发送控制报文
@@ -275,10 +370,30 @@ void DJIMotorControl()
     DJI_Motor_Measure_s *measure;           // 电机测量值
     float pid_measure, pid_ref;             // 电机PID测量值和设定值
 
+    // Inhibit every protected wheel in the same CAN frame if one wheel is unavailable.
+    uint16_t wheel_groups = 0;
+    uint16_t inhibited_groups = 0;
+    for (size_t i = 0; i < idx; ++i)
+    {
+        motor = dji_motor_instance[i];
+        if (motor->feedback_timeout_ms == 0)
+            continue;
+        wheel_groups |= 1U << motor->sender_group;
+        if (WheelIsInhibited(motor))
+            inhibited_groups |= 1U << motor->sender_group;
+    }
+
     // 遍历所有电机实例,进行串级PID的计算并设置发送报文的值
     for (size_t i = 0; i < idx; ++i)
     { // 减小访存开销,先保存指针引用
         motor = dji_motor_instance[i];
+        group = motor->sender_group;
+        num = motor->message_num;
+        if (motor->feedback_timeout_ms != 0 && (inhibited_groups & (1U << group)))
+        {
+            memset(sender_assignment[group].tx_buff + 2 * num, 0, sizeof(uint16_t));
+            continue;
+        }
         motor_setting = &motor->motor_settings;
         motor_controller = &motor->motor_controller;
         measure = &motor->measure;
@@ -323,12 +438,16 @@ void DJIMotorControl()
         if (motor_setting->feedback_reverse_flag == FEEDBACK_DIRECTION_REVERSE)
             pid_ref *= -1;
 
+        if (motor->current_command_limit != 0)
+        {
+            const float limit = motor->current_command_limit;
+            pid_ref = isfinite(pid_ref) ? fminf(fmaxf(pid_ref, -limit), limit) : 0.0f;
+        }
+
         // 获取最终输出
         set = (int16_t)pid_ref;
 
         // 分组填入发送数据
-        group = motor->sender_group;
-        num = motor->message_num;
         sender_assignment[group].tx_buff[2 * num] = (uint8_t)(set >> 8);         // 低八位
         sender_assignment[group].tx_buff[2 * num + 1] = (uint8_t)(set & 0x00ff); // 高八位
 
@@ -346,7 +465,10 @@ void DJIMotorControl()
     {
         if (sender_enable_flag[i])
         {
-            CANTransmit(&sender_assignment[i], 1);
+            if (wheel_groups & (1U << i))
+                QueueWheelGroup(i);
+            else
+                CANTransmit(&sender_assignment[i], 1);
         }
     }
 }

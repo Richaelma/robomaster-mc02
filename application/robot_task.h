@@ -7,9 +7,11 @@
 #include "cmsis_os.h"
 
 #include "robot.h"
+#include "robot_def.h"
 #include "ins_task.h"
 #include "motor_task.h"
 #include "referee_task.h"
+#include "rm_referee.h"
 #include "master_process.h"
 #include "daemon.h"
 #include "HT04.h"
@@ -21,13 +23,25 @@ osThreadId insTaskHandle;
 osThreadId robotTaskHandle;
 osThreadId motorTaskHandle;
 osThreadId daemonTaskHandle;
+#ifndef ONE_BOARD
 osThreadId uiTaskHandle;
+#else
+volatile RefereeDiagnostics mc02_referee_diagnostics;
+#if MC02_DEBUG_RTT
+volatile UBaseType_t mc02_ins_stack_margin_words;
+volatile UBaseType_t mc02_motor_stack_margin_words;
+volatile UBaseType_t mc02_robot_stack_margin_words;
+volatile UBaseType_t mc02_daemon_stack_margin_words;
+#endif
+#endif
 
 void StartINSTASK(void const *argument);
 void StartMOTORTASK(void const *argument);
 void StartDAEMONTASK(void const *argument);
 void StartROBOTTASK(void const *argument);
+#ifndef ONE_BOARD
 void StartUITASK(void const *argument);
+#endif
 
 /**
  * @brief 初始化机器人任务,所有持续运行的任务都在这里初始化
@@ -48,10 +62,12 @@ void OSTaskInit()
     osThreadDef(robottask, StartROBOTTASK, osPriorityNormal, 0, 1024);
     robotTaskHandle = osThreadCreate(osThread(robottask), NULL);
 
+#ifndef ONE_BOARD
     osThreadDef(uitask, StartUITASK, osPriorityNormal, 0, 512);
     uiTaskHandle = osThreadCreate(osThread(uitask), NULL);
 
     HTMotorControlInit(); // 没有注册HT电机则不会执行
+#endif
 }
 
 __attribute__((noreturn)) void StartINSTASK(void const *argument)
@@ -66,10 +82,10 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
         ins_start = DWT_GetTimeline_ms();
         INS_Task();
         ins_dt = DWT_GetTimeline_ms() - ins_start;
-        if (ins_dt > 1)
-            LOGERROR("[freeRTOS] INS Task is being DELAY! dt = [%f]", &ins_dt);
+        if (ins_dt > MC02_INS_TASK_DELAY_MS)
+            LOGERROR("[freeRTOS] INS task time %u us", (unsigned)(ins_dt * 1000.0f));
         VisionSend(); // 解算完成后发送视觉数据,但是当前的实现不太优雅,后续若添加硬件触发需要重新考虑结构的组织
-        osDelay(1);
+        osDelay(MC02_INS_TASK_DELAY_MS);
     }
 }
 
@@ -83,9 +99,9 @@ __attribute__((noreturn)) void StartMOTORTASK(void const *argument)
         motor_start = DWT_GetTimeline_ms();
         MotorControlTask();
         motor_dt = DWT_GetTimeline_ms() - motor_start;
-        if (motor_dt > 1)
-            LOGERROR("[freeRTOS] MOTOR Task is being DELAY! dt = [%f]", &motor_dt);
-        osDelay(1);
+        if (motor_dt > MC02_MOTOR_TASK_DELAY_MS)
+            LOGERROR("[freeRTOS] Motor task time %u us", (unsigned)(motor_dt * 1000.0f));
+        osDelay(MC02_MOTOR_TASK_DELAY_MS);
     }
 }
 
@@ -93,6 +109,9 @@ __attribute__((noreturn)) void StartDAEMONTASK(void const *argument)
 {
     static float daemon_dt;
     static float daemon_start;
+#ifdef ONE_BOARD
+    uint32_t diagnostics_at = HAL_GetTick();
+#endif
     BuzzerInit();
     LOGINFO("[freeRTOS] Daemon Task Start");
     for (;;)
@@ -101,10 +120,32 @@ __attribute__((noreturn)) void StartDAEMONTASK(void const *argument)
         daemon_start = DWT_GetTimeline_ms();
         DaemonTask();
         BuzzerTask();
+#ifdef ONE_BOARD
+        uint32_t now = HAL_GetTick();
+        if ((uint32_t)(now - diagnostics_at) >= 1000u)
+        {
+            diagnostics_at = now;
+            RefereeDiagnostics status = RefereeReadDiagnostics();
+            mc02_referee_diagnostics = status;
+#if MC02_DEBUG_RTT
+            if (insTaskHandle)
+                mc02_ins_stack_margin_words = uxTaskGetStackHighWaterMark(insTaskHandle);
+            if (motorTaskHandle)
+                mc02_motor_stack_margin_words = uxTaskGetStackHighWaterMark(motorTaskHandle);
+            if (robotTaskHandle)
+                mc02_robot_stack_margin_words = uxTaskGetStackHighWaterMark(robotTaskHandle);
+            mc02_daemon_stack_margin_words = uxTaskGetStackHighWaterMark(NULL);
+            LOGINFO("[referee] online=%u valid=%u invalid=%u cmd=0x%04x length=%u",
+                    (unsigned)status.online, (unsigned)status.valid_frames,
+                    (unsigned)status.invalid_frames, (unsigned)status.command,
+                    (unsigned)status.payload_size);
+#endif
+        }
+#endif
         daemon_dt = DWT_GetTimeline_ms() - daemon_start;
-        if (daemon_dt > 10)
-            LOGERROR("[freeRTOS] Daemon Task is being DELAY! dt = [%f]", &daemon_dt);
-        osDelay(10);
+        if (daemon_dt > MC02_DAEMON_TASK_DELAY_MS)
+            LOGERROR("[freeRTOS] Daemon task time %u us", (unsigned)(daemon_dt * 1000.0f));
+        osDelay(MC02_DAEMON_TASK_DELAY_MS);
     }
 }
 
@@ -119,12 +160,13 @@ __attribute__((noreturn)) void StartROBOTTASK(void const *argument)
         robot_start = DWT_GetTimeline_ms();
         RobotTask();
         robot_dt = DWT_GetTimeline_ms() - robot_start;
-        if (robot_dt > 5)
-            LOGERROR("[freeRTOS] ROBOT core Task is being DELAY! dt = [%f]", &robot_dt);
-        osDelay(5);
+        if (robot_dt > MC02_ROBOT_TASK_DELAY_MS)
+            LOGERROR("[freeRTOS] Robot task time %u us", (unsigned)(robot_dt * 1000.0f));
+        osDelay(MC02_ROBOT_TASK_DELAY_MS);
     }
 }
 
+#ifndef ONE_BOARD
 __attribute__((noreturn)) void StartUITASK(void const *argument)
 {
     LOGINFO("[freeRTOS] UI Task Start");
@@ -137,3 +179,4 @@ __attribute__((noreturn)) void StartUITASK(void const *argument)
         osDelay(1); // 即使没有任何UI需要刷新,也挂起一次,防止卡在UITask中无法切换
     }
 }
+#endif

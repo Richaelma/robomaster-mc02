@@ -88,6 +88,19 @@ typedef struct
  */
 referee_info_t *RefereeInit(UART_HandleTypeDef *referee_usart_handle);
 
+typedef struct
+{
+    uint32_t valid_frames;
+    uint32_t invalid_frames;
+    uint32_t last_frame_ms;
+    uint16_t command;
+    uint16_t payload_size;
+    uint8_t online;
+} RefereeDiagnostics;
+
+// 串口收发与应用数据版本独立。可从任务或调试代码读取一致快照。
+RefereeDiagnostics RefereeReadDiagnostics(void);
+
 /**
  * @brief UI绘制和交互数的发送接口,由UI绘制任务和多机通信函数调用
  * @note 内部包含了一个实时系统的延时函数,这是因为裁判系统接收CMD数据至高位10Hz

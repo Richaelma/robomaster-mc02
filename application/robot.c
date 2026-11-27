@@ -13,9 +13,15 @@
 #include "chassis.h"
 #endif
 
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
+#ifdef ONE_BOARD
+#include "rm_referee.h"
+#endif
+
+#ifdef GIMBAL_BOARD
 #include "gimbal.h"
 #include "shoot.h"
+#endif
+#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
 #include "robot_cmd.h"
 #endif
 
@@ -31,6 +37,11 @@ void RobotInit()
 
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     RobotCMDInit();
+#endif
+#ifdef ONE_BOARD
+    RefereeInit(&huart1); // 单板基线只接收裁判诊断，旧 UI 不启动
+#endif
+#ifdef GIMBAL_BOARD
     GimbalInit();
     ShootInit();
 #endif
@@ -49,6 +60,8 @@ void RobotTask()
 {
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     RobotCMDTask();
+#endif
+#ifdef GIMBAL_BOARD
     GimbalTask();
     ShootTask();
 #endif

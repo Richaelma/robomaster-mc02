@@ -1,0 +1,68 @@
+#include <assert.h>
+#include <float.h>
+#include <stdio.h>
+#include "omni_kinematics.h"
+
+static void ExpectTargets(const OmniKinematics *model, float vx, float vy, float wz,
+                          const float expected[OMNI_WHEEL_COUNT])
+{
+    float targets[OMNI_WHEEL_COUNT];
+    assert(OmniMotorTargets(model, vx, vy, wz, targets));
+    for (size_t i = 0; i < OMNI_WHEEL_COUNT; ++i)
+        assert(fabsf(targets[i] - expected[i]) < 1.0e-3f);
+}
+
+int main(void)
+{
+    // Synthetic measurements exercise both a rectangular X layout and independently placed wheels.
+    const OmniGeometry x_layout = {
+        .wheels = {{200, 120, 135}, {200, -120, 45}, {-200, 120, -135}, {-200, -120, -45}},
+        .radius_mm = 50.0f,
+        .motor_to_wheel_ratio = 2.0f,
+        .max_motor_rpm = 100.0f,
+    };
+    OmniKinematics model = {0};
+    float targets[OMNI_WHEEL_COUNT];
+    assert(!OmniMotorTargets(&model, 0.0f, 0.0f, 0.0f, targets));
+    assert(OmniKinematicsInit(&model, &x_layout));
+    const float motor_deg_per_mm = 2.0f / 50.0f * RAD_2_DEGREE;
+    const float axis = 40.0f * motor_deg_per_mm / sqrtf(2.0f);
+    const float turn = 0.5f * 320.0f * motor_deg_per_mm / sqrtf(2.0f);
+    ExpectTargets(&model, 0, 0, 0, (float[]){0, 0, 0, 0});
+    ExpectTargets(&model, 40, 0, 0, (float[]){-axis, axis, -axis, axis});
+    ExpectTargets(&model, 0, 40, 0, (float[]){axis, axis, -axis, -axis});
+    ExpectTargets(&model, 0, 0, 0.5f, (float[]){turn, turn, turn, turn});
+    ExpectTargets(&model, 900, 300, 0, (float[]){-300, 600, -600, 300});
+    assert(!OmniMotorTargets(&model, NAN, 0.0f, 0.0f, targets));
+    assert(!OmniMotorTargets(&model, 0.0f, 0.0f, FLT_MAX, targets));
+
+    OmniGeometry layout = x_layout;
+    layout.wheels[0] = (OmniWheelPose){100, 150, 90};
+    layout.wheels[1] = (OmniWheelPose){150, -80, 0};
+    layout.wheels[2] = (OmniWheelPose){-200, 120, 180};
+    layout.wheels[3] = (OmniWheelPose){-110, -70, -90};
+    assert(OmniKinematicsInit(&model, &layout));
+    ExpectTargets(&model, 30, 70, 0.5f, (float[]){
+        120 * motor_deg_per_mm, 70 * motor_deg_per_mm, 30 * motor_deg_per_mm, -15 * motor_deg_per_mm
+    });
+
+    OmniGeometry invalid = x_layout;
+    invalid.radius_mm = 0.0f;
+    assert(!OmniKinematicsInit(&model, &invalid));
+    assert(!OmniMotorTargets(&model, 1.0f, 0.0f, 0.0f, targets));
+    invalid = x_layout;
+    invalid.wheels[0].drive_angle_deg = NAN;
+    assert(!OmniKinematicsInit(&model, &invalid));
+    invalid = x_layout;
+    for (size_t i = 0; i < OMNI_WHEEL_COUNT; ++i)
+        invalid.wheels[i].drive_angle_deg = 0.0f;
+    assert(!OmniKinematicsInit(&model, &invalid));
+    invalid.wheels[0] = (OmniWheelPose){200, 0, 0};
+    invalid.wheels[1] = (OmniWheelPose){0, 120, 90};
+    invalid.wheels[2] = (OmniWheelPose){-200, 0, 180};
+    invalid.wheels[3] = (OmniWheelPose){0, -120, -90};
+    assert(!OmniKinematicsInit(&model, &invalid));
+
+    puts("Ordinary omni-wheel chassis tests passed");
+    return 0;
+}

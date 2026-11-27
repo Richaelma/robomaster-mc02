@@ -39,13 +39,55 @@
 #define ONE_BULLET_DELTA_ANGLE 36    // 发射一发弹丸拨盘转动的距离,由机械设计图纸给出
 #define REDUCTION_RATIO_LOADER 49.0f // 拨盘电机的减速比,英雄需要修改为3508的19.0f
 #define NUM_PER_CIRCLE 10            // 拨盘一圈的装载量
-// 机器人底盘修改的参数,单位为mm(毫米)
-#define WHEEL_BASE 350              // 纵向轴距(前进后退方向)
-#define TRACK_WIDTH 300             // 横向轮距(左右平移方向)
-#define CENTER_GIMBAL_OFFSET_X 0    // 云台旋转中心距底盘几何中心的距离,前后方向,云台位于正中心时默认设为0
-#define CENTER_GIMBAL_OFFSET_Y 0    // 云台旋转中心距底盘几何中心的距离,左右方向,云台位于正中心时默认设为0
-#define RADIUS_WHEEL 60             // 轮子半径
-#define REDUCTION_RATIO_WHEEL 19.0f // 电机减速比,因为编码器量测的是转子的速度而不是输出轴的速度故需进行转换
+// MC02 四普通全向轮底盘。默认镜像只做诊断。
+// TODO(CAD/实测)：按 LF/RF/LB/RB 填写四个 POSE，每项为 {x_mm, y_mm, drive_angle_deg}。
+// 原点选定为车体运动参考点，x 正向为前、y 正向为左。角度从前向逆时针量到轮的正向滚动方向。
+// 每轮中心给出轴距和轮距，计算直接用中心坐标，避免再维护两套尺寸。
+// TODO(台架)：实际轮半径 mm、总减速比、转子 rpm 上限、CAN ID 与电机方向 ±1、
+// 速度环 Kp、原始电流指令上限和手操线速度上限 mm/s。
+#ifndef MC02_CHASSIS_PROFILE_CONFIRMED
+#define MC02_CHASSIS_PROFILE_CONFIRMED 0
+#endif
+#if MC02_CHASSIS_PROFILE_CONFIRMED && !defined(ONE_BOARD)
+#error "The confirmed MC02 chassis profile is for the single-board build"
+#endif
+#define MC02_CHASSIS_CAN_HANDLE (&hcan1)
+#define MC02_CHASSIS_ALL_WHEELS_MASK 0x0fu
+#if MC02_CHASSIS_PROFILE_CONFIRMED && \
+    !(defined(MC02_WHEEL_LF_POSE) && defined(MC02_WHEEL_RF_POSE) && \
+      defined(MC02_WHEEL_LB_POSE) && defined(MC02_WHEEL_RB_POSE) && \
+      defined(MC02_WHEEL_RADIUS_MM) && defined(MC02_WHEEL_GEAR_RATIO) && \
+      defined(MC02_WHEEL_LF_ID) && defined(MC02_WHEEL_RF_ID) && \
+      defined(MC02_WHEEL_LB_ID) && defined(MC02_WHEEL_RB_ID) && \
+      defined(MC02_WHEEL_LF_DIRECTION) && defined(MC02_WHEEL_RF_DIRECTION) && \
+      defined(MC02_WHEEL_LB_DIRECTION) && defined(MC02_WHEEL_RB_DIRECTION) && \
+      defined(MC02_CHASSIS_MAX_MOTOR_RPM) && defined(MC02_CHASSIS_MAX_CURRENT_COMMAND) && \
+      defined(MC02_CHASSIS_SPEED_KP) && defined(MC02_OPERATOR_MAX_LINEAR_MM_S))
+#error "A confirmed MC02 chassis profile requires the measured wheel geometry, IDs, signs, and verified limits"
+#endif
+
+#ifndef MC02_OPERATOR_USE_VTM
+#define MC02_OPERATOR_USE_VTM 0 // 默认 UART5 DBUS，图传手操台架使用 USART10
+#endif
+#define MC02_INS_TASK_DELAY_MS 1u
+#define MC02_MOTOR_TASK_DELAY_MS 1u
+#define MC02_ROBOT_TASK_DELAY_MS 5u
+#define MC02_DAEMON_TASK_DELAY_MS 10u
+#ifndef MC02_OPERATOR_TIMEOUT_MS
+#define MC02_OPERATOR_TIMEOUT_MS 100u
+#endif
+#define MC02_OPERATOR_NEUTRAL_DEADBAND 30
+#ifndef MC02_DEBUG_RTT
+#define MC02_DEBUG_RTT 0
+#endif
+#ifndef MC02_CHASSIS_FEEDBACK_TIMEOUT_MS
+#define MC02_CHASSIS_FEEDBACK_TIMEOUT_MS 20u // 台架验证四个电调的实际反馈周期
+#endif
+#ifndef MC02_CHASSIS_COMMAND_TIMEOUT_MS
+#define MC02_CHASSIS_COMMAND_TIMEOUT_MS 30u
+#endif
+#define MC02_REFEREE_TIMEOUT_MS 1500u // 兼容持续 1 Hz 的有效比赛状态帧
+#define MC02_VISION_USB_INTERVAL_MS 10u
 
 #define GYRO2GIMBAL_DIR_YAW 1   // 陀螺仪数据相较于云台的yaw的方向,1为相同,-1为相反
 #define GYRO2GIMBAL_DIR_PITCH 1 // 陀螺仪数据相较于云台的pitch的方向,1为相同,-1为相反
@@ -142,12 +184,16 @@ typedef struct
 typedef struct
 {
     // 控制部分
-    float vx;           // 前进方向速度
-    float vy;           // 横移方向速度
-    float wz;           // 旋转速度
+    float vx;           // 车体前向，mm/s
+    float vy;           // 车体左向，mm/s
+    float wz;           // 俯视逆时针，rad/s
     float offset_angle; // 底盘和归中位置的夹角
     chassis_mode_e chassis_mode;
     int chassis_speed_buff;
+#ifdef ONE_BOARD
+    uint8_t drive_enabled;
+    uint8_t wheel_fault_clear; // 在线手操明确选择停止且输入回中
+#endif
     // UI部分
     //  ...
 
@@ -194,6 +240,10 @@ typedef struct
     uint8_t rest_heat;           // 剩余枪口热量
     Bullet_Speed_e bullet_speed; // 弹速限制
     Enemy_Color_e enemy_color;   // 0 for blue, 1 for red
+#ifdef ONE_BOARD
+    uint8_t wheel_online_mask;
+    uint8_t wheel_fault_latched;
+#endif
 
 } Chassis_Upload_Data_s;
 

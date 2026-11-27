@@ -21,7 +21,6 @@
 #include "usbd_cdc_if.h"
 
 extern USBD_HandleTypeDef hUsbDeviceHS;
-#define VISION_USB_INTERVAL_MS 10U
 #endif
 
 static Vision_Recv_s recv_data;
@@ -122,7 +121,7 @@ void VisionSend(void)
 {
     static TickType_t previous_tx;
     const TickType_t now = xTaskGetTickCount();
-    if ((TickType_t)(now - previous_tx) < pdMS_TO_TICKS(VISION_USB_INTERVAL_MS))
+    if ((TickType_t)(now - previous_tx) < pdMS_TO_TICKS(MC02_VISION_USB_INTERVAL_MS))
         return;
     previous_tx = now;
 

@@ -211,14 +211,18 @@ CANInstance *CANRegister(CAN_Init_Config_s *config)
 uint8_t CANTransmit(CANInstance *_instance, float timeout)
 {
     static uint32_t busy_count;
-    static volatile float wait_time __attribute__((unused)); // for cancel warning
-    float dwt_start = DWT_GetTimeline_ms();
+    const uint8_t wait = timeout > 0.0f;
+    float dwt_start = 0.0f;
+    if (wait)
+        dwt_start = DWT_GetTimeline_ms();
 #ifdef FDCAN
     while(HAL_FDCAN_GetTxFifoFreeLevel(_instance->can_handle)==0)
 #else
     while (HAL_CAN_GetTxMailboxesFreeLevel(_instance->can_handle) == 0) // 等待邮箱空闲
 #endif
     {
+        if (!wait)
+            return 0;
         if (DWT_GetTimeline_ms() - dwt_start > timeout) // 超时
         {
             LOGWARNING("[bsp_can] CAN MAILbox full! failed to add msg to mailbox. Cnt [%d]", busy_count);
@@ -226,8 +230,6 @@ uint8_t CANTransmit(CANInstance *_instance, float timeout)
             return 0;
         }
     }
-    wait_time = DWT_GetTimeline_ms() - dwt_start;
-
 #ifdef FDCAN
     if (HAL_FDCAN_AddMessageToTxFifoQ(_instance->can_handle, &_instance->txconf, _instance->tx_buff))
 #else
@@ -235,8 +237,11 @@ uint8_t CANTransmit(CANInstance *_instance, float timeout)
     if (HAL_CAN_AddTxMessage(_instance->can_handle, &_instance->txconf, _instance->tx_buff, &_instance->tx_mailbox))
 #endif
     {
-        LOGWARNING("[bsp_can] CAN bus BUSY! cnt:%d", busy_count);
-        busy_count++;
+        if (wait)
+        {
+            LOGWARNING("[bsp_can] CAN bus BUSY! cnt:%d", busy_count);
+            busy_count++;
+        }
         return 0;
     }
     return 1; // 发送成功
