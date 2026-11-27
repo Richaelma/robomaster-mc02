@@ -24,6 +24,7 @@ int main(void)
     DmFeedback sample = {0};
 
     assert(DmFeedbackDecode(&config, config.master_id, minimum, sizeof(minimum), &sample) == DM_FEEDBACK_CANDIDATE);
+    assert(sample.scale_valid);
     assert(sample.node_id == config.node_id && sample.status == 0U);
     assert(sample.position_raw == 0U && sample.velocity_raw == 0U && sample.torque_raw == 0U);
     ExpectNear(sample.position_rad, -12.5f);
@@ -40,7 +41,7 @@ int main(void)
     assert(sample.mos_temperature_c == 41U && sample.winding_temperature_c == 61U);
 
     assert(DmFeedbackDecode(&config, config.master_id, mixed, sizeof(mixed), &sample) == DM_FEEDBACK_CANDIDATE);
-    assert(sample.status == 1U);
+    assert(sample.status == 1U && sample.scale_valid);
     assert(sample.position_raw == 32768U && sample.velocity_raw == 2000U && sample.torque_raw == 0xABCU);
     ExpectNear(sample.position_rad, 0.00019074f);
     ExpectNear(sample.velocity_rad_s, -0.69597070f);
@@ -55,10 +56,6 @@ int main(void)
     DmFeedbackConfig invalid = config;
     invalid.node_id = 1U;
     assert(DmFeedbackDecode(&invalid, config.master_id, minimum, sizeof(minimum), &sample) == DM_FEEDBACK_REJECTED);
-    invalid = config;
-    invalid.velocity_limit_rad_s = NAN;
-    assert(DmFeedbackDecode(&invalid, config.master_id, minimum, sizeof(minimum), &sample) == DM_FEEDBACK_REJECTED);
-
     // Saved J4310 capture contains this register-read response, not a status sample.
     const uint8_t register_read[] = {1U, 0U, 0x33U, 2U, 0U, 0U, 0xC8U, 0x42U};
     const uint8_t register_write[] = {1U, 0U, 0x55U, 2U, 0U, 0U, 0xC8U, 0x42U};
@@ -66,6 +63,17 @@ int main(void)
     assert(DmFeedbackDecode(&captured_register_config, 0U, register_read, sizeof(register_read), &sample) == DM_FEEDBACK_AMBIGUOUS);
     assert(DmFeedbackDecode(&captured_register_config, 0U, register_write, sizeof(register_write), &sample) == DM_FEEDBACK_AMBIGUOUS);
     assert(sample.status == 1U && sample.position_raw == 32768U);
+
+    const DmFeedbackConfig raw_only = {.master_id = config.master_id, .node_id = config.node_id};
+    assert(DmFeedbackDecode(&raw_only, config.master_id, mixed, sizeof(mixed), &sample) == DM_FEEDBACK_CANDIDATE);
+    assert(!sample.scale_valid && sample.status == 1U && sample.mos_temperature_c == 35U);
+    assert(sample.position_raw == 32768U && sample.velocity_raw == 2000U && sample.torque_raw == 0xABCU);
+    assert(sample.position_rad == 0.0f && sample.velocity_rad_s == 0.0f && sample.torque_nm == 0.0f);
+
+    invalid = config;
+    invalid.velocity_limit_rad_s = NAN;
+    assert(DmFeedbackDecode(&invalid, config.master_id, minimum, sizeof(minimum), &sample) == DM_FEEDBACK_CANDIDATE);
+    assert(!sample.scale_valid && sample.status == 0U && sample.winding_temperature_c == 25U);
 
     puts("DM passive feedback tests passed");
     return 0;

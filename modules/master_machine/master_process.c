@@ -15,12 +15,15 @@
 #include "daemon.h"
 #include "bsp_log.h"
 #else
+#include <math.h>
+#include <stdbool.h>
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "usbd_cdc_if.h"
 
 extern USBD_HandleTypeDef hUsbDeviceHS;
+static bool attitude_pending;
 #endif
 
 static Vision_Recv_s recv_data;
@@ -35,6 +38,11 @@ void VisionSetFlag(Enemy_Color_e enemy_color, Work_Mode_e work_mode, Bullet_Spee
 
 void VisionSetAltitude(float yaw, float pitch, float roll)
 {
+#ifndef VISION_USE_UART
+    attitude_pending = isfinite(yaw) && isfinite(pitch) && isfinite(roll);
+    if (!attitude_pending)
+        return;
+#endif
     send_data.yaw = yaw;
     send_data.pitch = pitch;
     send_data.roll = roll;
@@ -120,6 +128,11 @@ Vision_Recv_s *VisionInit(UART_HandleTypeDef *_handle)
 void VisionSend(void)
 {
     static TickType_t previous_tx;
+    // INS 任务每轮先提交样本再尝试发送。跳过的样本不留到下一轮重发。
+    if (!attitude_pending)
+        return;
+    attitude_pending = false;
+
     const TickType_t now = xTaskGetTickCount();
     if ((TickType_t)(now - previous_tx) < pdMS_TO_TICKS(MC02_VISION_USB_INTERVAL_MS))
         return;

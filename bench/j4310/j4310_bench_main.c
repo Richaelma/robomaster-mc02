@@ -4,14 +4,10 @@
 #if !defined(MC02_J4310_BENCH_MASTER_ID) || !defined(MC02_J4310_BENCH_NODE_ID)
 #error "Select the bench feedback Master ID and node ID explicitly"
 #endif
-#ifndef MC02_J4310_BENCH_PMAX
-#define MC02_J4310_BENCH_PMAX 12.5f
+#if defined(MC02_J4310_BENCH_PMAX) || defined(MC02_J4310_BENCH_VMAX) || defined(MC02_J4310_BENCH_TMAX)
+#if !defined(MC02_J4310_BENCH_PMAX) || !defined(MC02_J4310_BENCH_VMAX) || !defined(MC02_J4310_BENCH_TMAX)
+#error "All three measured limits are required for scaling bench feedback"
 #endif
-#ifndef MC02_J4310_BENCH_VMAX
-#define MC02_J4310_BENCH_VMAX 30.0f
-#endif
-#ifndef MC02_J4310_BENCH_TMAX
-#define MC02_J4310_BENCH_TMAX 10.0f
 #endif
 
 _Static_assert((uint32_t)MC02_J4310_BENCH_MASTER_ID <= 0x7FFU, "Expected an 11-bit Master ID");
@@ -48,9 +44,11 @@ volatile J4310BenchDiagnostics J4310_Bench;
 static const DmFeedbackConfig feedback_config = {
     .master_id = MC02_J4310_BENCH_MASTER_ID,
     .node_id = MC02_J4310_BENCH_NODE_ID,
+#ifdef MC02_J4310_BENCH_PMAX
     .position_limit_rad = MC02_J4310_BENCH_PMAX,
     .velocity_limit_rad_s = MC02_J4310_BENCH_VMAX,
     .torque_limit_nm = MC02_J4310_BENCH_TMAX,
+#endif
 };
 
 static FDCAN_HandleTypeDef can3 = {

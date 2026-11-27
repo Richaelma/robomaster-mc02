@@ -1,6 +1,7 @@
 #ifndef DM_FEEDBACK_H
 #define DM_FEEDBACK_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -22,6 +23,7 @@ typedef struct
     uint16_t position_raw;
     uint16_t velocity_raw;
     uint16_t torque_raw;
+    bool scale_valid;
     float position_rad;
     float velocity_rad_s;
     float torque_nm;
@@ -36,8 +38,8 @@ typedef enum
     DM_FEEDBACK_CANDIDATE,
 } DmFeedbackResult;
 
-/* Caller supplies a classic standard data frame. A candidate is not proof of
- * origin on a shared bus. Only a candidate updates the output sample. */
+/* 调用方提供经典 CAN 标准数据帧。只有候选帧会更新样本，共享总线上的候选帧仍需核实来源。
+ * 量程均为有效正数时才填写物理值。否则 scale_valid 为 false，仅使用原始值、状态和温度。 */
 DmFeedbackResult DmFeedbackDecode(const DmFeedbackConfig *config, uint32_t standard_id,
                                   const uint8_t *data, size_t size, DmFeedback *sample);
 

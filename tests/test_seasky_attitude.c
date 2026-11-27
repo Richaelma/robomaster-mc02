@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -51,13 +52,17 @@ int main(void)
         0x00, 0x00, 0x40, 0x40, 0x37, 0x85
     };
     assert(VisionInit(NULL)->target_state == NO_TARGET);
-    VisionSetAltitude(12.5f, -7.25f, 3.0f);
     hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
     hUsbDeviceHS.pClassData = &cdc;
+    // 一次发送检查消费一次样本，即使周期尚未到或传输繁忙。
     now = 9u;
+    VisionSetAltitude(12.5f, -7.25f, 3.0f);
     VisionSend();
     assert(submits == 0u);
     now = 10u;
+    VisionSend();
+    assert(submits == 0u);
+    VisionSetAltitude(12.5f, -7.25f, 3.0f);
     VisionSend();
     assert(submits == 1u && irq_mask == 0u);
     assert(memcmp(in_flight, expected, sizeof(expected)) == 0);
@@ -70,11 +75,13 @@ int main(void)
     cdc.TxState = 0u;
     hUsbDeviceHS.dev_state = 0u;
     now = 30u;
+    VisionSetAltitude(15.0f, -7.25f, 3.0f);
     VisionSend();
     assert(submits == 1u);
     hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
     hUsbDeviceHS.pClassData = NULL;
     now = 40u;
+    VisionSetAltitude(14.0f, -7.25f, 3.0f);
     VisionSend();
     assert(submits == 1u);
 
@@ -82,8 +89,26 @@ int main(void)
     irq_mask = 1u;
     now = 50u;
     VisionSend();
+    assert(submits == 1u && irq_mask == 1u);
+    VisionSetAltitude(13.5f, -7.25f, 3.0f);
+    VisionSend();
     assert(submits == 2u && irq_mask == 1u);
     assert(in_flight[10] == 0x58u);
-    puts("SeaSky USB fixture, cadence, busy handling and reconnect passed");
+
+    cdc.TxState = 0u;
+    now = 60u;
+    VisionSetAltitude(12.5f, -7.25f, 3.0f);
+    VisionSetAltitude(NAN, -7.25f, 3.0f);
+    VisionSend();
+    VisionSetAltitude(12.5f, -INFINITY, 3.0f);
+    VisionSend();
+    VisionSetAltitude(12.5f, -7.25f, INFINITY);
+    VisionSend();
+    assert(submits == 2u);
+    now = 70u;
+    VisionSetAltitude(12.5f, -7.25f, 3.0f);
+    VisionSend();
+    assert(submits == 3u && memcmp(in_flight, expected, sizeof(expected)) == 0);
+    puts("SeaSky USB fixture, fresh-sample gating and reconnect passed");
     return 0;
 }

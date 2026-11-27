@@ -16,4 +16,4 @@ mingw32-make BENCH=j4310 "EXTRA_DEFS=-DMC02_J4310_BENCH_MASTER_ID=0x6A1u -DMC02_
 
 查看调试器中的 `J4310_Bench`，其中有 CAN 初始化状态、最近的原始数据、解码结果、候选帧数、歧义帧数、拒绝帧数和 FIFO 溢出事件数。收到候选反馈后的 100 ms 内，`feedback_recent` 保持为 1。静默监听器只观察已有的合法 CAN 流量，状态反馈可能需要有源 CAN 端产生且正确应答。8 字节寄存器应答与状态反馈存在相同 ID 和字节形状的情况，匹配寄存器特征的帧计入 `ambiguous_frames`。 [反馈解码器](../../modules/motor/DMmotor/dm_feedback.c) · [达妙 J4310-2EC V1.2 产品页](https://www.mdmbot.com/index.php?c=show&id=125) · [达妙协议资料](https://github.com/dmBots/damiao-document)
 
-默认换算范围采用论文阶段一电机的读回记录，位置 ±12.5 rad、速度 ±30 rad/s、扭矩 ±10 N·m。更换电机后可通过 `MC02_J4310_BENCH_PMAX`、`MC02_J4310_BENCH_VMAX` 和 `MC02_J4310_BENCH_TMAX` 指定该电机量程。原始整数独立于换算范围保留。 [台架配置](j4310_bench_main.c)
+默认查看原始位置、速度、扭矩计数，以及状态和温度，此时 `last_feedback.scale_valid` 为 `false`。拿到这只电机的实测量程后，可同时指定 `MC02_J4310_BENCH_PMAX`（rad）、`MC02_J4310_BENCH_VMAX`（rad/s）和 `MC02_J4310_BENCH_TMAX`（N·m）。三个值均为有限正数时才解读换算字段。论文阶段一的量程只用于历史对照。 [台架配置](j4310_bench_main.c)

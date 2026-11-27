@@ -12,9 +12,6 @@ DmFeedbackResult DmFeedbackDecode(const DmFeedbackConfig *config, uint32_t stand
 {
     if (!config || !sample || !data || size != DM_FEEDBACK_LENGTH ||
         config->master_id > 0x7FFU || standard_id != config->master_id || config->node_id > 0xFU ||
-        !isfinite(config->position_limit_rad) || config->position_limit_rad <= 0.0f ||
-        !isfinite(config->velocity_limit_rad_s) || config->velocity_limit_rad_s <= 0.0f ||
-        !isfinite(config->torque_limit_nm) || config->torque_limit_nm <= 0.0f ||
         (data[0] & 0xFU) != config->node_id)
         return DM_FEEDBACK_REJECTED;
 
@@ -32,11 +29,18 @@ DmFeedbackResult DmFeedbackDecode(const DmFeedbackConfig *config, uint32_t stand
         .position_raw = position,
         .velocity_raw = velocity,
         .torque_raw = torque,
-        .position_rad = DecodeSymmetric(position, 65535.0f, config->position_limit_rad),
-        .velocity_rad_s = DecodeSymmetric(velocity, 4095.0f, config->velocity_limit_rad_s),
-        .torque_nm = DecodeSymmetric(torque, 4095.0f, config->torque_limit_nm),
         .mos_temperature_c = data[6],
         .winding_temperature_c = data[7],
     };
+    // 量程未确认时仍可用原始状态判断通信，避免把错误换算值当成实测值。
+    if (isfinite(config->position_limit_rad) && config->position_limit_rad > 0.0f &&
+        isfinite(config->velocity_limit_rad_s) && config->velocity_limit_rad_s > 0.0f &&
+        isfinite(config->torque_limit_nm) && config->torque_limit_nm > 0.0f)
+    {
+        sample->position_rad = DecodeSymmetric(position, 65535.0f, config->position_limit_rad);
+        sample->velocity_rad_s = DecodeSymmetric(velocity, 4095.0f, config->velocity_limit_rad_s);
+        sample->torque_nm = DecodeSymmetric(torque, 4095.0f, config->torque_limit_nm);
+        sample->scale_valid = true;
+    }
     return DM_FEEDBACK_CANDIDATE;
 }

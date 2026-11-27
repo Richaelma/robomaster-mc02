@@ -1,6 +1,6 @@
 # 硬件兼容性审计
 
-本轮基线为 `68b109a4ea3c554ded5b189eea855ce0e7b798c9`。参考资料来自团队 RoboMaster 资料目录和 `01_gimbal_vision` 工程。
+V3 硬件适配基线为 `68b109a`，浙大资料对照从 `06754eb` 开始。参考资料来自团队 RoboMaster 资料目录和 `01_gimbal_vision` 工程。
 
 ## 设备差异
 
@@ -16,17 +16,26 @@
 | NUC 和相机 | `sp_vision_25` 的 `vision_preview`，C++17、MVS、OpenVINO、OpenCV、yaml-cpp、Eigen、fmt、spdlog；相机直接接 NUC | 当前 22 字节 SeaSky 姿态链路兼容。NUC 独立显示检测及二维运动。相机和云台的匹配标定仍待实物测量。 |
 | 滑环与电气 | MC02、NUC 均在云台，上下层经 12 路滑环。工作区的 UBC/RPP PCB 参考工程和底盘制板归档未给出对应整车线束图。 | 电源沿用既有电气设计。滑环通道归属、规格、通流和转动中的通信仍按实物线束验收。海康 USB3 数据链直接接 NUC。 |
 
+## 浙大 Hello World 公开资料对照
+
+- Hello World 战队的 RM2026 机械公开帖区分 Omni（全向轮腿）和 Balance（串联腿平衡）两版，列出 SolidWorks、STEP 及配套报告。页面将文章标为 **CC BY-NC-ND 4.0**。检索 `D:\RoboMaster` 的文件名、文本、ZIP/7z 目录及非供应商 PDF 后，未找到可识别的对应 CAD、报告或独立电控工程。已知本车的 MC02 和 NUC 随云台安装，BMI088 位于 MC02 板上，底盘无独立 IMU。采用的分版与修订号、相机和板卡的安装方向、机械零位均按本车装配确认。 [官方发布帖](https://bbs.robomaster.com/article/1937989)
+- 电控 Wiki 对照 `41a9a779da98fc0d8c8870494e23d1b5ea2a475d`，仓库许可 **GPL-3.0**。RTOS 架构文档区分 BSP、设备解析、可复用算法、模组接口和任务调度，通用框架文档强调通信双方约定字段含义、单位及超时。这些边界可映射到现有跃鹿 HAL/BSP、Modules、Application 与 FreeRTOS，设备守护和跨任务通信沿用 Daemon 和 Message Center。Wiki 指向的 `HW-Components` 此次公开访问返回 404，`DoxygenTest` 公开仓库为生成的说明页面。本次代码基于现有 MIT 工程和通用设计自行修改。 [架构文档](https://zju-helloworld.github.io/Wiki/开发指南/设计指南/机器人软件系统架构/) · [通用软件框架](https://zju-helloworld.github.io/Wiki/开发指南/设计指南/机器人通用软件框架/) · [固定版本许可证](https://github.com/ZJU-HelloWorld/Wiki/blob/41a9a779da98fc0d8c8870494e23d1b5ea2a475d/LICENSE)
+- 模块化 IMU 文档区分初始化、零漂校准和工作状态，将安装旋转与传感器采样配置分开。文中的 MC02 示例可交叉核对 BMI088 硬件，本车继续使用跃鹿 BMI088、四元数 EKF 和现有 INS 任务。Mahony、校准阈值、安装旋转和任务优先级按其自身工程配置。通用诊断口径采用「任务调用、有效样本、实际传输」分别判断。 [IMU 组件](https://zju-helloworld.github.io/Wiki/组件说明/机器人通用组件/设备应用/IMU设备组件/) · [遥控器组件](https://zju-helloworld.github.io/Wiki/组件说明/机器人通用组件/设备应用/遥控器设备组件/)
+- 普通全向轮的滚动方向投影已经由 `omni_kinematics.c` 实现，继续沿用本车的前为 +X、左为 +Y、从上向下看逆时针为正的底盘约定。示例轮序、安装角、减速比和控制增益属于参考车。 [全向轮推导](https://zju-helloworld.github.io/Wiki/组件说明（旧）/机器人通用组件/算法/底盘逆运动学解算/#全向轮解算)
+- 本地 `D:\平面定位系统论文\01_gimbal_vision\gimbal\modules\motor\DMmotor` 的 `dmmotor.c`、`.h` 和论文资料中的 `电机test数据/J4310—feedback.csv` 用于对照反馈位宽、状态、温度与历史应答。旧驱动是工作区参考副本，未纳入论文仓库当前提交。其初始化和周期任务含主动设备操作，并依赖自身的 CAN、Daemon、PID 与 RTOS。根目录未找到适用于整套工程的独立公开许可。当前台架复用已有纯反馈解码器和静默 CAN 入口，历史量程用于测试对照。 [本地台架说明](../bench/j4310/README.md)
+
 ## 普通全向轮的开源对照
 
 - 港科大 ENTERPRIZE 在同一个底盘控制器内分别实现麦轮和普通全向轮，适合对照固定 X 型布局的轮速系数。 [底盘源码](https://github.com/hkustenterprize/RM2024-PowerModule/blob/main/Mecanum_and_Omni/ChassisController.cpp#L134-L146)
-- 浙江大学 Hello World 给出从轮心位置和滚动方向推导普通全向轮速度投影的方法。当前实现用这一数学模型，适用于矩形及不对称布局。 [普通全向轮推导](https://zju-helloworld.github.io/Wiki/组件说明（旧）/机器人通用组件/算法/底盘逆运动学解算/#全向轮解算)
 - 重庆理工大学士继 DREAMER 公开了全向轮步兵的电控源码，其底盘代码围绕自身轴向和轮序分配。该仓库已归档。 [队伍底盘源码](https://github.com/du-yicheng23/OmniWheel-Infantry/blob/main/Application/InfantryStructures/Chassis/chassis.h#L53-L93)
 
 ## 视觉遥测契约
 
 MC02 在 INS 更新后以约 10 ms 的间隔尝试提交一帧。数据传输走 Type‑C USB CDC，帧头 `0xA5`、载荷长度 14、命令 `0x0002`，载荷包含两字节状态和三个 IEEE 754 float32 欧拉角，角度单位为度，多字节字段按小端序。帧头 CRC8 和帧尾 CRC16 使用工程里的 SeaSky 实现。USB 未枚举或发送繁忙时跳过该轮。NUC `io/seasky/seasky.cpp` 保留半包、校验并取最新有效帧，记录的时间是 NUC 收到字节的单调时钟。帧内没有 MC02 采样时间。NUC 当前无应用级串口自动重连，重新枚举后可重新打开桌面入口。
 
-相关资料包括 `modules/master_machine/master_process.c` 的 `VisionSend`、`seasky_protocol.c`、NUC 的 `SeaSky::poll`。该链路用于独立视觉与姿态诊断。拔掉 NUC 不参与 MC02 的手操状态判断。
+同一个 INS 任务先更新样本，再调用 `VisionSend`。USB 发送只接受本轮新提交的有限数值，限频、繁忙或断线时跳过的样本会被丢弃。该检查验证 INS 到 USB 之间的数据交接，BMI088 驱动当前未向上层返回每次 SPI 读取结果。线上三个角保留 `QuaternionEKF.c` 的字段定义和符号，发送的是折返 `Yaw`。按解算器的单轴旋转约定，`Yaw`、`Pitch`、`Roll` 分别对应 Z、X、Y。它们描述板载 INS 姿态，使用相机坐标或车体坐标仍需独立的装配基准。
+
+该链路用于独立视觉与姿态诊断。拔掉 NUC 不参与 MC02 的手操状态判断。 [姿态发送](../modules/master_machine/master_process.c) · [欧拉角定义](../modules/algorithm/QuaternionEKF.c#L200)
 
 ## 资料索引和缺项
 

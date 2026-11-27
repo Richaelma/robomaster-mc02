@@ -104,7 +104,7 @@ void VisionSend(void);
 void VisionSetFlag(Enemy_Color_e enemy_color, Work_Mode_e work_mode, Bullet_Speed_e bullet_speed);
 
 /**
- * @brief 设置发送数据的姿态部分
+ * @brief 更新 INS 姿态，单位为度。USB 模式要求有限值且只供下一次 VisionSend 使用。
  *
  * @param yaw
  * @param pitch
