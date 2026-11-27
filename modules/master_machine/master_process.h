@@ -92,7 +92,7 @@ Vision_Recv_s *VisionInit(UART_HandleTypeDef *_handle);
  * @brief 发送视觉数据
  *
  */
-void VisionSend();
+void VisionSend(void);
 
 /**
  * @brief 设置视觉发送标志位
