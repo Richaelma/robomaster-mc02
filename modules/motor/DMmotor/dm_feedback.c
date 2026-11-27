@@ -1,0 +1,42 @@
+#include "dm_feedback.h"
+
+#include <math.h>
+
+static float DecodeSymmetric(uint16_t raw, float full_scale, float limit)
+{
+    return (2.0f * (float)raw / full_scale - 1.0f) * limit;
+}
+
+DmFeedbackResult DmFeedbackDecode(const DmFeedbackConfig *config, uint32_t standard_id,
+                                  const uint8_t *data, size_t size, DmFeedback *sample)
+{
+    if (!config || !sample || !data || size != DM_FEEDBACK_LENGTH ||
+        config->master_id > 0x7FFU || standard_id != config->master_id || config->node_id > 0xFU ||
+        !isfinite(config->position_limit_rad) || config->position_limit_rad <= 0.0f ||
+        !isfinite(config->velocity_limit_rad_s) || config->velocity_limit_rad_s <= 0.0f ||
+        !isfinite(config->torque_limit_nm) || config->torque_limit_nm <= 0.0f ||
+        (data[0] & 0xFU) != config->node_id)
+        return DM_FEEDBACK_REJECTED;
+
+    // 寄存器应答共用 Master ID，部分状态帧也可能出现这些字节。
+    if (data[0] == config->node_id && data[1] == 0U &&
+        (data[2] == 0x33U || data[2] == 0x55U || data[2] == 0xAAU))
+        return DM_FEEDBACK_AMBIGUOUS;
+
+    const uint16_t position = ((uint16_t)data[1] << 8) | data[2];
+    const uint16_t velocity = ((uint16_t)data[3] << 4) | (data[4] >> 4);
+    const uint16_t torque = ((uint16_t)(data[4] & 0xFU) << 8) | data[5];
+    *sample = (DmFeedback){
+        .node_id = data[0] & 0xFU,
+        .status = data[0] >> 4,
+        .position_raw = position,
+        .velocity_raw = velocity,
+        .torque_raw = torque,
+        .position_rad = DecodeSymmetric(position, 65535.0f, config->position_limit_rad),
+        .velocity_rad_s = DecodeSymmetric(velocity, 4095.0f, config->velocity_limit_rad_s),
+        .torque_nm = DecodeSymmetric(torque, 4095.0f, config->torque_limit_nm),
+        .mos_temperature_c = data[6],
+        .winding_temperature_c = data[7],
+    };
+    return DM_FEEDBACK_CANDIDATE;
+}

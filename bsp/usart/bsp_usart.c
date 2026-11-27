@@ -80,13 +80,32 @@ void USARTSend(USARTInstance *_instance, uint8_t *send_buf, uint16_t send_size, 
     }
 }
 
-/* 串口发送时,gstate会被设为BUSY_TX */
+USART_RS485_TX_RESULT USARTTryRS485Send(USARTInstance *instance, const uint8_t *send_buf, uint16_t send_size)
+{
+    if (instance == NULL || send_buf == NULL || send_size == 0u)
+        return USART_RS485_TX_ERROR;
+
+    UART_HandleTypeDef *uart = instance->usart_handle;
+    if (uart == NULL || uart->Instance == NULL || (uart->Instance->CR3 & USART_CR3_DEM) == 0u ||
+        uart->hdmatx == NULL || uart->hdmatx->Init.Mode != DMA_NORMAL ||
+        uart->hdmatx->Init.MemDataAlignment != DMA_MDATAALIGN_BYTE ||
+        uart->hdmatx->Init.PeriphDataAlignment != DMA_PDATAALIGN_BYTE)
+        return USART_RS485_TX_ERROR;
+
+    // HAL 的发送状态检查和 DMA 提交一起保护。收发器方向由硬件 DE 控制。
+    const uint32_t irq_mask = __get_PRIMASK();
+    __disable_irq();
+    const HAL_StatusTypeDef status = HAL_UART_Transmit_DMA(uart, send_buf, send_size);
+    __set_PRIMASK(irq_mask);
+    if (status == HAL_OK)
+        return USART_RS485_TX_ACCEPTED;
+    return status == HAL_BUSY ? USART_RS485_TX_BUSY : USART_RS485_TX_ERROR;
+}
+
 uint8_t USARTIsReady(USARTInstance *_instance)
 {
-    if (_instance->usart_handle->gState | HAL_UART_STATE_BUSY_TX)
-        return 0;
-    else
-        return 1;
+    return _instance != NULL && _instance->usart_handle != NULL &&
+           _instance->usart_handle->gState == HAL_UART_STATE_READY;
 }
 
 /**

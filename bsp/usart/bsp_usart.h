@@ -19,6 +19,13 @@ typedef enum
     USART_TRANSFER_DMA,
 } USART_TRANSFER_MODE;
 
+typedef enum
+{
+    USART_RS485_TX_ACCEPTED,
+    USART_RS485_TX_BUSY,
+    USART_RS485_TX_ERROR,
+} USART_RS485_TX_RESULT;
+
 // 串口实例结构体,每个module都要包含一个实例.
 // 由于串口是独占的点对点通信,所以不需要考虑多个module同时使用一个串口的情况,因此不用加入id;当然也可以选择加入,这样在bsp层可以访问到module的其他信息
 typedef struct
@@ -66,7 +73,16 @@ void USARTServiceInit(USARTInstance *_instance);
 void USARTSend(USARTInstance *_instance, uint8_t *send_buf, uint16_t send_size,USART_TRANSFER_MODE mode);
 
 /**
- * @brief 判断串口是否准备好,用于连续或异步的IT/DMA发送
+ * @brief Submit a finite byte transfer on a USART configured for hardware RS485 DE.
+ * @return DMA submission result. Acceptance does not indicate on-wire completion.
+ * @note Receive-to-idle DMA remains active. Each port should have one transmit owner.
+ * Keep the DMA-accessible buffer alive and unchanged until USARTIsReady() returns 1.
+ * Ready denotes the end of TX ownership, including HAL error termination.
+ */
+USART_RS485_TX_RESULT USARTTryRS485Send(USARTInstance *instance, const uint8_t *send_buf, uint16_t send_size);
+
+/**
+ * @brief 判断发送端是否空闲，接收端是否正在收包不影响此状态
  *
  * @param _instance 要判断的串口实例
  * @return uint8_t ready 1, busy 0

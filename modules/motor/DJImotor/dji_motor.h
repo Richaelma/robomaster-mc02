@@ -37,7 +37,7 @@ typedef struct
     float angle_single_round; // 单圈角度
     float speed_aps;          // 角速度,单位为:度/秒
     int16_t real_current;     // 实际电流
-    uint8_t temperature;      // 温度 Celsius
+    int16_t temperature;      // 摄氏温度；P630 为电机和电调温度中的较高者，可为负值
 
     float total_angle;   // 总角度,注意方向
     int32_t total_round; // 总圈数,注意方向
@@ -72,6 +72,8 @@ typedef struct
     uint32_t last_command_ms;
     volatile uint8_t feedback_seen;
     volatile uint8_t drive_fault;
+    uint8_t p630_feedback;
+    volatile uint8_t esc_fault_code;
 } DJIMotorInstance;
 
 /**
@@ -96,6 +98,11 @@ DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config);
 DJIMotorInstance *DJIMotorInitWheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms);
+/* P630 DJI CAN adds an ESC fault code to the C620-compatible feedback frame. */
+DJIMotorInstance *DJIMotorInitP630Wheel(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms);
+/* A protected wheel needs recent valid feedback and, for P630, zero ESC fault code. */
 uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor);
 
 /* Read and acknowledge an observed drive fault. Call with interrupts masked. */

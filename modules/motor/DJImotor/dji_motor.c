@@ -177,6 +177,8 @@ static void DecodeDJIMotor(CANInstance *_instance)
     measure->real_current = (1.0f - CURRENT_SMOOTH_COEF) * measure->real_current +
                             CURRENT_SMOOTH_COEF * (float)((int16_t)(rxbuff[4] << 8 | rxbuff[5]));
     measure->temperature = rxbuff[6];
+    if (motor->p630_feedback && measure->temperature >= 128)
+        measure->temperature -= 256;
 
     // 多圈角度计算,前提是假设两次采样间电机转过的角度小于180°,自己画个图就清楚计算过程了
     if (measure->ecd - measure->last_ecd > 4096)
@@ -189,6 +191,12 @@ static void DecodeDJIMotor(CANInstance *_instance)
         const uint32_t now = HAL_GetTick();
         if (motor->feedback_seen && (uint32_t)(now - motor->last_feedback_ms) >= motor->feedback_timeout_ms)
             motor->drive_fault = 1U;
+        if (motor->p630_feedback)
+        {
+            motor->esc_fault_code = rxbuff[7];
+            if (motor->esc_fault_code != 0)
+                motor->drive_fault = 1U;
+        }
         motor->last_feedback_ms = now;
         motor->feedback_seen = 1U;
     }
@@ -204,7 +212,7 @@ static void DJIMotorLostCallback(void *motor_ptr)
 // 电机初始化,返回一个电机实例
 static DJIMotorInstance *InitMotor(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
-    uint32_t command_timeout_ms)
+    uint32_t command_timeout_ms, uint8_t p630_feedback)
 {
     DJIMotorInstance *instance = (DJIMotorInstance *)malloc(sizeof(DJIMotorInstance));
     if (instance == NULL)
@@ -217,6 +225,7 @@ static DJIMotorInstance *InitMotor(
     instance->current_command_limit = current_limit;
     instance->feedback_timeout_ms = feedback_timeout_ms;
     instance->command_timeout_ms = command_timeout_ms;
+    instance->p630_feedback = p630_feedback;
 
     // motor controller init 电机控制器初始化
     PIDInit(&instance->motor_controller.current_PID, &config->controller_param_init_config.current_PID);
@@ -254,23 +263,37 @@ static DJIMotorInstance *InitMotor(
 
 DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config)
 {
-    return InitMotor(config, 0, 0, 0);
+    return InitMotor(config, 0, 0, 0, 0);
+}
+
+static DJIMotorInstance *InitWheel(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms, uint8_t p630_feedback)
+{
+    if (idx >= DJI_MOTOR_CNT || config->motor_type != M3508 ||
+        config->can_init_config.tx_id < 1 || config->can_init_config.tx_id > 4 || current_limit == 0 ||
+        current_limit > DJI_M3508_MAX_CURRENT_COMMAND || feedback_timeout_ms == 0 || command_timeout_ms == 0)
+        return NULL;
+    return InitMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, p630_feedback);
 }
 
 DJIMotorInstance *DJIMotorInitWheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms)
 {
-    if (idx >= DJI_MOTOR_CNT || config->motor_type != M3508 ||
-        config->can_init_config.tx_id < 1 || config->can_init_config.tx_id > 4 || current_limit == 0 ||
-        current_limit > DJI_M3508_MAX_CURRENT_COMMAND || feedback_timeout_ms == 0 || command_timeout_ms == 0)
-        return NULL;
-    return InitMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms);
+    return InitWheel(config, current_limit, feedback_timeout_ms, command_timeout_ms, 0);
+}
+
+DJIMotorInstance *DJIMotorInitP630Wheel(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms)
+{
+    return InitWheel(config, current_limit, feedback_timeout_ms, command_timeout_ms, 1);
 }
 
 uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor)
 {
-    if (!motor->feedback_seen)
+    if (!motor->feedback_seen || motor->esc_fault_code != 0)
         return 0;
     const uint32_t last_feedback_ms = motor->last_feedback_ms;
     return (uint32_t)(HAL_GetTick() - last_feedback_ms) < motor->feedback_timeout_ms;

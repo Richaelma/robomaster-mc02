@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "bsp_usart.h"
+#include "crc_ref.h"
 #include "vtm_operator.h"
 
 /* Synthetic payloads, with CRCs calculated from DJI's reflected UART wire format. */
@@ -88,9 +89,9 @@ static VtmOperatorSample_s ReadValidSample(void)
 
 static uint32_t ReadInvalidEpoch(void)
 {
-    VtmOperatorSample_s sample = {.paused = true, .sticks_neutral = true, .wasd = 0x0F};
+    VtmOperatorSample_s sample = {.paused = true, .sticks_neutral = true, .motion_keys = 0x0F};
     assert(!VtmOperatorRead(&sample));
-    assert(!sample.paused && !sample.sticks_neutral && sample.wasd == 0u);
+    assert(!sample.paused && !sample.sticks_neutral && sample.motion_keys == 0u);
     return sample.epoch;
 }
 
@@ -119,16 +120,23 @@ int main(void)
     memcpy(batch + sizeof(normal_wa), normal_d, sizeof(normal_d));
     Receive(batch, sizeof(batch));
     sample = ReadValidSample();
-    assert(sample.mode == VTM_OPERATOR_MODE_N && sample.wasd == VTM_OPERATOR_KEY_D);
+    assert(sample.mode == VTM_OPERATOR_MODE_N && sample.motion_keys == VTM_OPERATOR_KEY_D);
+
+    uint8_t normal_qe[sizeof(normal_wa)];
+    memcpy(normal_qe, normal_wa, sizeof(normal_qe));
+    normal_qe[17] = VTM_OPERATOR_KEY_Q | VTM_OPERATOR_KEY_E;
+    Append_CRC16_Check_Sum(normal_qe, sizeof(normal_qe));
+    Receive(normal_qe, sizeof(normal_qe));
+    assert(ReadValidSample().motion_keys == (VTM_OPERATOR_KEY_Q | VTM_OPERATOR_KEY_E));
 
     Receive(normal_wa, sizeof(normal_wa));
     sample = ReadValidSample();
-    assert(sample.wasd == (VTM_OPERATOR_KEY_W | VTM_OPERATOR_KEY_A));
+    assert(sample.motion_keys == (VTM_OPERATOR_KEY_W | VTM_OPERATOR_KEY_A));
     uint32_t epoch = sample.epoch;
     memcpy(batch, normal_paused, sizeof(normal_paused));
     Receive(batch, sizeof(batch));
     sample = ReadValidSample();
-    assert(!sample.paused && sample.wasd == VTM_OPERATOR_KEY_D && sample.epoch == ++epoch);
+    assert(!sample.paused && sample.motion_keys == VTM_OPERATOR_KEY_D && sample.epoch == ++epoch);
     Receive(normal_paused, sizeof(normal_paused));
     sample = ReadValidSample();
     assert(sample.paused && sample.epoch == ++epoch);
@@ -162,7 +170,7 @@ int main(void)
     memcpy(batch + sizeof(normal_d) - 1u, normal_wa, sizeof(normal_wa));
     Receive(batch, sizeof(batch) - 1u);
     sample = ReadValidSample();
-    assert(sample.wasd == (VTM_OPERATOR_KEY_W | VTM_OPERATOR_KEY_A) && sample.epoch == ++epoch);
+    assert(sample.motion_keys == (VTM_OPERATOR_KEY_W | VTM_OPERATOR_KEY_A) && sample.epoch == ++epoch);
 
     uint32_t before_wrap = UINT32_MAX - 50u;
     tick_ms = before_wrap;

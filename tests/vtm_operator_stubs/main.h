@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#define UNUSED(value) ((void)(value))
+
 typedef struct
 {
     uint8_t placeholder;

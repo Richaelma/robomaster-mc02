@@ -2,7 +2,45 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "seasky_protocol.h"
+#include "master_process.h"
+#include "task.h"
+#include "usbd_cdc_if.h"
+
+USBD_HandleTypeDef hUsbDeviceHS;
+static USBD_CDC_HandleTypeDef cdc;
+static TickType_t now;
+static uint32_t irq_mask;
+static unsigned submits;
+static const uint8_t *in_flight;
+
+TickType_t xTaskGetTickCount(void)
+{
+    return now;
+}
+
+uint32_t __get_PRIMASK(void)
+{
+    return irq_mask;
+}
+
+void __disable_irq(void)
+{
+    irq_mask = 1u;
+}
+
+void __set_PRIMASK(uint32_t mask)
+{
+    irq_mask = mask;
+}
+
+uint8_t CDC_Transmit_HS(uint8_t *buffer, uint16_t length)
+{
+    assert(irq_mask == 1u && cdc.TxState == 0u && length == 22u);
+    in_flight = buffer;
+    cdc.TxState = 1u;
+    ++submits;
+    return 0u;
+}
 
 int main(void)
 {
@@ -12,12 +50,40 @@ int main(void)
         0x00, 0x00, 0x48, 0x41, 0x00, 0x00, 0xe8, 0xc0,
         0x00, 0x00, 0x40, 0x40, 0x37, 0x85
     };
-    uint8_t frame[sizeof(expected)] = {0};
-    float angles[] = {12.5f, -7.25f, 3.0f};
-    uint16_t length = 0;
-    get_protocol_send_data(0x02u, 0x1e01u, angles, 3u, frame, &length);
-    assert(length == sizeof(expected));
-    assert(memcmp(frame, expected, sizeof(expected)) == 0);
-    puts("SeaSky attitude fixture passed");
+    assert(VisionInit(NULL)->target_state == NO_TARGET);
+    VisionSetAltitude(12.5f, -7.25f, 3.0f);
+    hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
+    hUsbDeviceHS.pClassData = &cdc;
+    now = 9u;
+    VisionSend();
+    assert(submits == 0u);
+    now = 10u;
+    VisionSend();
+    assert(submits == 1u && irq_mask == 0u);
+    assert(memcmp(in_flight, expected, sizeof(expected)) == 0);
+
+    VisionSetAltitude(13.5f, -7.25f, 3.0f);
+    now = 20u;
+    VisionSend();
+    assert(submits == 1u && memcmp(in_flight, expected, sizeof(expected)) == 0);
+
+    cdc.TxState = 0u;
+    hUsbDeviceHS.dev_state = 0u;
+    now = 30u;
+    VisionSend();
+    assert(submits == 1u);
+    hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
+    hUsbDeviceHS.pClassData = NULL;
+    now = 40u;
+    VisionSend();
+    assert(submits == 1u);
+
+    hUsbDeviceHS.pClassData = &cdc;
+    irq_mask = 1u;
+    now = 50u;
+    VisionSend();
+    assert(submits == 2u && irq_mask == 1u);
+    assert(in_flight[10] == 0x58u);
+    puts("SeaSky USB fixture, cadence, busy handling and reconnect passed");
     return 0;
 }

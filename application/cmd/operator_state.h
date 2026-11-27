@@ -11,7 +11,10 @@ enum
     OPERATOR_KEY_S = 1u << 1,
     OPERATOR_KEY_A = 1u << 2,
     OPERATOR_KEY_D = 1u << 3,
-    OPERATOR_WASD_MASK = OPERATOR_KEY_W | OPERATOR_KEY_S | OPERATOR_KEY_A | OPERATOR_KEY_D,
+    OPERATOR_KEY_Q = 1u << 6,
+    OPERATOR_KEY_E = 1u << 7,
+    OPERATOR_MOTION_KEYS = OPERATOR_KEY_W | OPERATOR_KEY_S | OPERATOR_KEY_A |
+                           OPERATOR_KEY_D | OPERATOR_KEY_Q | OPERATOR_KEY_E,
 };
 
 typedef struct
@@ -36,7 +39,8 @@ typedef struct
 {
     float forward;
     float left;
-} OperatorPlanar_s;
+    float yaw;
+} OperatorMotion_s;
 
 static inline bool OperatorNeutralStop(const OperatorInput_s *input)
 {
@@ -46,48 +50,47 @@ static inline bool OperatorNeutralStop(const OperatorInput_s *input)
 static inline bool OperatorUpdate(OperatorState_s *state, const OperatorInput_s *input,
                                   bool drive_ready)
 {
-    // A new link or a change of input mode cannot inherit previous permission.
-    if (state->epoch != input->epoch || state->mode != input->mode || !input->online ||
-        input->mode == 0 || !drive_ready)
-    {
+    const bool ready = input->online && input->mode != 0 && drive_ready;
+    // 链路重建或模式切换后，需要重新回中使能。
+    if (!ready || state->epoch != input->epoch || state->mode != input->mode)
         *state = (OperatorState_s){.epoch = input->epoch, .mode = input->mode};
-    }
-    if (input->online && input->mode != 0 && drive_ready)
+    if (!ready)
+        return false;
+
+    if (input->stop_selected)
     {
-        if (input->stop_selected)
-        {
-            state->stop_seen = input->neutral;
-            state->running = false;
-        }
-        else if (!input->run_selected)
-        {
-            state->running = false;
-        }
-        else if (!state->running)
-        {
-            state->running = state->stop_seen && input->neutral;
-            // An attempted arm with non-neutral inputs requires a new stop gesture.
-            state->stop_seen = false;
-        }
+        state->stop_seen = input->neutral;
+        state->running = false;
+    }
+    else if (!input->run_selected)
+    {
+        state->running = false;
+    }
+    else if (!state->running)
+    {
+        state->running = state->stop_seen && input->neutral;
+        // 带输入尝试使能后，必须重新执行停止挡回中。
+        state->stop_seen = false;
     }
     return state->running;
 }
 
-static inline OperatorPlanar_s OperatorWASD(uint8_t keys)
+static inline OperatorMotion_s OperatorKeyboard(uint8_t keys)
 {
-    return (OperatorPlanar_s){
+    return (OperatorMotion_s){
         (float)((keys & OPERATOR_KEY_W) != 0) - (float)((keys & OPERATOR_KEY_S) != 0),
         (float)((keys & OPERATOR_KEY_A) != 0) - (float)((keys & OPERATOR_KEY_D) != 0),
+        (float)((keys & OPERATOR_KEY_Q) != 0) - (float)((keys & OPERATOR_KEY_E) != 0),
     };
 }
 
-static inline OperatorPlanar_s OperatorLimitPlanar(OperatorPlanar_s axis, float limit)
+// 调用方在使能前确认两个限值有效。输入来自已解析的有限幅摇杆或按键。
+static inline OperatorMotion_s OperatorLimitMotion(OperatorMotion_s axis, float linear_limit, float yaw_limit)
 {
-    if (!(limit > 0.0f) || !isfinite(limit) || !isfinite(axis.forward) || !isfinite(axis.left))
-        return (OperatorPlanar_s){0};
     const float magnitude_sq = axis.forward * axis.forward + axis.left * axis.left;
-    const float gain = magnitude_sq > 1.0f ? limit / sqrtf(magnitude_sq) : limit;
-    return (OperatorPlanar_s){axis.forward * gain, axis.left * gain};
+    const float gain = magnitude_sq > 1.0f ? linear_limit / sqrtf(magnitude_sq) : linear_limit;
+    const float yaw = fmaxf(-1.0f, fminf(1.0f, axis.yaw));
+    return (OperatorMotion_s){axis.forward * gain, axis.left * gain, yaw * yaw_limit};
 }
 
 #endif

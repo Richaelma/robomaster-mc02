@@ -18,6 +18,8 @@ enum
     VTM_OPERATOR_KEY_S = 1u << 1,
     VTM_OPERATOR_KEY_A = 1u << 2,
     VTM_OPERATOR_KEY_D = 1u << 3,
+    VTM_OPERATOR_KEY_Q = 1u << 6,
+    VTM_OPERATOR_KEY_E = 1u << 7,
 };
 
 typedef struct
@@ -25,7 +27,7 @@ typedef struct
     VtmOperatorMode_e mode;
     bool paused;
     bool sticks_neutral;
-    uint8_t wasd;
+    uint8_t motion_keys;
     uint32_t epoch;
 } VtmOperatorSample_s;
 

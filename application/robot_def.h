@@ -44,7 +44,7 @@
 // 原点选定为车体运动参考点，x 正向为前、y 正向为左。角度从前向逆时针量到轮的正向滚动方向。
 // 每轮中心给出轴距和轮距，计算直接用中心坐标，避免再维护两套尺寸。
 // TODO(台架)：实际轮半径 mm、总减速比、转子 rpm 上限、CAN ID 与电机方向 ±1、
-// 速度环 Kp、原始电流指令上限和手操线速度上限 mm/s。
+// 速度环 Kp、原始电流指令上限、手操线速度上限 mm/s 和角速度上限 rad/s。
 #ifndef MC02_CHASSIS_PROFILE_CONFIRMED
 #define MC02_CHASSIS_PROFILE_CONFIRMED 0
 #endif
@@ -62,7 +62,8 @@
       defined(MC02_WHEEL_LF_DIRECTION) && defined(MC02_WHEEL_RF_DIRECTION) && \
       defined(MC02_WHEEL_LB_DIRECTION) && defined(MC02_WHEEL_RB_DIRECTION) && \
       defined(MC02_CHASSIS_MAX_MOTOR_RPM) && defined(MC02_CHASSIS_MAX_CURRENT_COMMAND) && \
-      defined(MC02_CHASSIS_SPEED_KP) && defined(MC02_OPERATOR_MAX_LINEAR_MM_S))
+      defined(MC02_CHASSIS_SPEED_KP) && defined(MC02_OPERATOR_MAX_LINEAR_MM_S) && \
+      defined(MC02_OPERATOR_MAX_YAW_RAD_S))
 #error "A confirmed MC02 chassis profile requires the measured wheel geometry, IDs, signs, and verified limits"
 #endif
 

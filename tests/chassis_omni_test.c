@@ -1,6 +1,9 @@
 #include <assert.h>
 #include <float.h>
+#include <math.h>
+#include <stddef.h>
 #include <stdio.h>
+#include "general_def.h"
 #include "omni_kinematics.h"
 
 static void ExpectTargets(const OmniKinematics *model, float vx, float vy, float wz,

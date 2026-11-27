@@ -12,10 +12,24 @@ REMOTE = "modules/remote"
 REFEREE = "modules/referee"
 SEASKY = "modules/master_machine"
 VTM_PLATFORM = "tests/vtm_operator_stubs"
+CHASSIS_DRIVE = (
+    "-Itests/chassis_drive_stubs", "-Iapplication", "-Iapplication/chassis",
+    "-Imodules", "-Imodules/motor", "-Imodules/motor/DJImotor", "-Imodules/daemon",
+    "-Imodules/message_center", "-Ibsp/can", "tests/test_chassis_drive.c",
+    "application/chassis/chassis.c", "application/chassis/omni_kinematics.c",
+    "modules/motor/DJImotor/dji_motor.c", "bsp/can/bsp_can.c", "-lm",
+)
 
 CASES = (
-    ("omni_chassis", ("-Iapplication/chassis", "-Imodules", "tests/chassis_omni_test.c", "-lm")),
+    ("omni_chassis", (
+        "-Iapplication/chassis", "-Imodules", "tests/chassis_omni_test.c",
+        "application/chassis/omni_kinematics.c", "-lm",
+    )),
     ("operator_state", ("-Iapplication/cmd", "tests/test_operator_state.c", "-lm")),
+    ("chassis_drive_default", CHASSIS_DRIVE),
+    ("chassis_drive_synthetic", (
+        "-include", "tests/fixtures/omni_profile.h", *CHASSIS_DRIVE,
+    )),
     ("dbus", (
         "-DDISABLE_LOG_SYSTEM=1", "-DMC02_DAEMON_TASK_DELAY_MS=10u",
         "-Itests/dbus_operator_stubs", f"-I{VTM_PLATFORM}", f"-I{REMOTE}",
@@ -32,8 +46,19 @@ CASES = (
         f"{REFEREE}/referee_stream.c", f"{REFEREE}/crc_ref.c",
     )),
     ("seasky", (
-        f"-I{VTM_PLATFORM}", f"-I{SEASKY}", "-Imodules/algorithm", "tests/test_seasky_attitude.c",
+        "-Iapplication", "-Itests/vision_usb_stubs", f"-I{VTM_PLATFORM}", f"-I{SEASKY}",
+        "-Ibsp/usart", "-Itests/chassis_drive_stubs", "-Imodules/algorithm",
+        "tests/test_seasky_attitude.c", f"{SEASKY}/master_process.c",
         f"{SEASKY}/seasky_protocol.c", "modules/algorithm/crc8.c", "modules/algorithm/crc16.c",
+    )),
+    ("rs485_usart", (
+        "-DDISABLE_LOG_SYSTEM=1", "-Itests/rs485_usart_stubs", "-Ibsp/usart", "-Ibsp/log",
+        "-IMiddlewares/Third_Party/SEGGER/RTT", "-IMiddlewares/Third_Party/SEGGER/Config",
+        "tests/test_rs485_usart.c", "bsp/usart/bsp_usart.c",
+    )),
+    ("j4310_feedback", (
+        "-Imodules/motor/DMmotor", "tests/dm_feedback_test.c",
+        "modules/motor/DMmotor/dm_feedback.c", "-lm",
     )),
 )
 

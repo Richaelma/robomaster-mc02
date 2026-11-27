@@ -1,0 +1,362 @@
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include "bsp_dwt.h"
+#include "bsp_log.h"
+#include "chassis.h"
+#include "dji_motor.h"
+#include "message_center.h"
+#include "robot_def.h"
+
+FDCAN_HandleTypeDef hfdcan1 = {.Init.StdFiltersNbr = 14};
+FDCAN_HandleTypeDef hfdcan2 = {.Init.StdFiltersNbr = 14};
+FDCAN_HandleTypeDef hfdcan3 = {.Init.StdFiltersNbr = 14};
+
+static uint32_t time_ms, irq_mask;
+static unsigned daemon_count, filter_count, published, sent, fifo_checks, clock_reads;
+static bool fifo_free = true, enqueue_fails, command_ready, rx_ready, rx_read_fails, protected_tx;
+static unsigned stop_during_pack;
+static DaemonInstance daemons[4];
+static Subscriber_t command_sub;
+static Publisher_t feedback_pub;
+static Chassis_Ctrl_Cmd_s command;
+static Chassis_Upload_Data_s feedback;
+static FDCAN_RxHeaderTypeDef rx_header;
+static uint8_t rx_data[8];
+static uint32_t feedback_ids[4];
+static int16_t wheel_tx[4];
+
+static void Request(bool drive, bool clear_fault)
+{
+    command = (Chassis_Ctrl_Cmd_s){
+        .drive_enabled = drive,
+        .wheel_fault_clear = clear_fault,
+        .chassis_mode = drive ? CHASSIS_NO_FOLLOW : CHASSIS_ZERO_FORCE,
+        .vx = drive ? 80.0f : 0.0f,
+    };
+    command_ready = true;
+    ChassisTask();
+}
+
+uint32_t HAL_GetTick(void) { return time_ms; }
+uint32_t __get_PRIMASK(void) { return irq_mask; }
+void __disable_irq(void) { irq_mask = 1U; }
+void __set_PRIMASK(uint32_t mask) { irq_mask = mask; }
+void StubLog(const char *format, ...) { (void)format; }
+float DWT_GetDeltaT(uint32_t *count) { (void)count; return 0.001f; }
+float DWT_GetTimeline_ms(void)
+{
+    ++clock_reads;
+    return (float)time_ms;
+}
+
+void PIDInit(PIDInstance *pid, PID_Init_Config_s *config) { pid->kp = config->Kp; }
+
+float PIDCalculate(PIDInstance *pid, float measure, float reference)
+{
+    if (stop_during_pack && --stop_during_pack == 0)
+        Request(false, false);
+    return pid->kp * (reference - measure);
+}
+
+DaemonInstance *DaemonRegister(Daemon_Init_Config_s *config)
+{
+    assert(daemon_count < sizeof(daemons) / sizeof(daemons[0]));
+    DaemonInstance *daemon = &daemons[daemon_count++];
+    daemon->reload_count = config->reload_count;
+    daemon->temp_count = config->reload_count;
+    return daemon;
+}
+
+void DaemonReload(DaemonInstance *daemon) { daemon->temp_count = daemon->reload_count; }
+
+Subscriber_t *SubRegister(char *name, uint8_t size)
+{
+    assert(strcmp(name, "chassis_cmd") == 0 && size == sizeof(command));
+    return &command_sub;
+}
+
+Publisher_t *PubRegister(char *name, uint8_t size)
+{
+    assert(strcmp(name, "chassis_feed") == 0 && size == sizeof(feedback));
+    return &feedback_pub;
+}
+
+uint8_t SubGetMessage(Subscriber_t *subscriber, void *data)
+{
+    assert(subscriber == &command_sub);
+    if (!command_ready)
+        return 0;
+    memcpy(data, &command, sizeof(command));
+    command_ready = false;
+    return 1;
+}
+
+uint8_t PubPushMessage(Publisher_t *publisher, void *data)
+{
+    assert(publisher == &feedback_pub && irq_mask == 0);
+    memcpy(&feedback, data, sizeof(feedback));
+    ++published;
+    return 1;
+}
+
+void HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *can, const FDCAN_FilterTypeDef *filter)
+{
+    assert(can == &hfdcan1 && filter_count < sizeof(feedback_ids) / sizeof(feedback_ids[0]));
+    assert(filter->FilterType == FDCAN_FILTER_DUAL && filter->IdType == FDCAN_STANDARD_ID);
+    assert(filter->FilterID1 == filter->FilterID2);
+    assert(filter->FilterConfig ==
+           ((filter->FilterID1 & 1U) ? FDCAN_FILTER_TO_RXFIFO0 : FDCAN_FILTER_TO_RXFIFO1));
+    feedback_ids[filter_count++] = filter->FilterID1;
+}
+
+void HAL_FDCAN_ConfigRxFifoOverwrite(FDCAN_HandleTypeDef *can, uint32_t fifo, uint32_t mode)
+{
+    (void)can;
+    (void)fifo;
+    (void)mode;
+}
+
+void HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *can, uint32_t non_matching_std,
+                                  uint32_t non_matching_ext, uint32_t remote_std, uint32_t remote_ext)
+{
+    (void)can;
+    assert(non_matching_std == FDCAN_REJECT && non_matching_ext == FDCAN_REJECT);
+    assert(remote_std == FDCAN_REJECT_REMOTE && remote_ext == FDCAN_REJECT_REMOTE);
+}
+
+void HAL_FDCAN_Start(FDCAN_HandleTypeDef *can) { (void)can; }
+void HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *can, uint32_t interrupts, uint32_t buffer)
+{
+    (void)can;
+    (void)interrupts;
+    (void)buffer;
+}
+
+uint32_t HAL_FDCAN_GetTxFifoFreeLevel(FDCAN_HandleTypeDef *can)
+{
+    assert(can == &hfdcan1 && irq_mask == (uint32_t)protected_tx);
+    ++fifo_checks;
+    return fifo_free;
+}
+
+int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *can, FDCAN_TxHeaderTypeDef *header, uint8_t *data)
+{
+    assert(can == &hfdcan1 && irq_mask == (uint32_t)protected_tx && fifo_free);
+    assert(header->Identifier == 0x200 && header->IdType == FDCAN_STANDARD_ID);
+    assert(header->TxFrameType == FDCAN_DATA_FRAME && header->DataLength == FDCAN_DLC_BYTES_8);
+    assert(header->FDFormat == FDCAN_CLASSIC_CAN && header->BitRateSwitch == FDCAN_BRS_OFF);
+    if (enqueue_fails)
+        return HAL_ERROR;
+    for (unsigned i = 0; i < 4; ++i)
+        wheel_tx[i] = (int16_t)((data[i * 2] << 8) | data[i * 2 + 1]);
+    ++sent;
+    return HAL_OK;
+}
+
+uint32_t HAL_FDCAN_GetRxFifoFillLevel(FDCAN_HandleTypeDef *can, uint32_t fifo)
+{
+    assert(can == &hfdcan1);
+    assert(fifo == ((rx_header.Identifier & 1U) ? FDCAN_RX_FIFO0 : FDCAN_RX_FIFO1));
+    return rx_ready;
+}
+
+int HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *can, uint32_t fifo, FDCAN_RxHeaderTypeDef *header,
+                           uint8_t *data)
+{
+    assert(HAL_FDCAN_GetRxFifoFillLevel(can, fifo) == 1);
+    rx_ready = false;
+    if (rx_read_fails)
+        return HAL_ERROR;
+    *header = rx_header;
+    if ((header->DataLength >> 16) == 15u)
+        memset(data, 0, 64u); // 模拟 HAL 在应用层校验前按 DLC 完整复制。
+    memcpy(data, rx_data, sizeof(rx_data));
+    return HAL_OK;
+}
+
+static void Receive(unsigned index, uint32_t dlc, const uint8_t data[8])
+{
+    assert(index < filter_count && irq_mask == 0 && !rx_ready);
+    rx_header = (FDCAN_RxHeaderTypeDef){
+        .Identifier = feedback_ids[index],
+        .IdType = FDCAN_STANDARD_ID,
+        .RxFrameType = FDCAN_DATA_FRAME,
+        .DataLength = dlc,
+    };
+    memcpy(rx_data, data, sizeof(rx_data));
+    rx_ready = true;
+    if (rx_header.Identifier & 1U)
+        HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    else
+        HAL_FDCAN_RxFifo1Callback(&hfdcan1, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    assert(!rx_ready);
+}
+
+static void ExpectOutput(int16_t v1, int16_t v2, int16_t v3, int16_t v4)
+{
+    const unsigned sent_before = sent;
+    DJIMotorControl();
+    assert(sent == sent_before + 1 && irq_mask == 0);
+    assert(wheel_tx[0] == v1 && wheel_tx[1] == v2 && wheel_tx[2] == v3 && wheel_tx[3] == v4);
+}
+
+#if MC02_CHASSIS_PROFILE_CONFIRMED
+static const uint8_t healthy_frame[8] = {0};
+
+static void ReceiveHealthyWheels(unsigned first, unsigned last)
+{
+    for (unsigned i = first; i < last; ++i)
+        Receive(i, FDCAN_DLC_BYTES_8, healthy_frame);
+}
+
+static void Rearm(void)
+{
+    Request(false, true);
+    assert(!feedback.wheel_fault_latched);
+    ExpectOutput(0, 0, 0, 0);
+    Request(true, false);
+    ExpectOutput(-80, -80, -80, -80);
+}
+
+static void TestConfirmedProfile(void)
+{
+    protected_tx = true;
+    assert(filter_count == 4);
+    assert(feedback_ids[0] == 0x201 && feedback_ids[1] == 0x202);
+    assert(feedback_ids[2] == 0x204 && feedback_ids[3] == 0x203);
+    ExpectOutput(0, 0, 0, 0);
+
+    time_ms = 1;
+    Receive(0, FDCAN_DLC_BYTES_7, healthy_frame);
+    Receive(0, 15u << 16, healthy_frame);
+    Receive(1, FDCAN_DLC_BYTES_8, (uint8_t[8]){0x20});
+    ReceiveHealthyWheels(2, 4);
+    Request(false, true);
+    assert(feedback.wheel_online_mask == 0x0c && feedback.wheel_fault_latched);
+
+    ReceiveHealthyWheels(0, 2);
+    Request(true, false);
+    assert(feedback.wheel_online_mask == 0x0f && feedback.wheel_fault_latched);
+    ExpectOutput(0, 0, 0, 0);
+    Rearm();
+
+    /* Check an active ESC fault, then an ESC fault that clears before the chassis task observes it. */
+    const uint8_t fault_frame[8] = {[7] = 7};
+    Receive(2, FDCAN_DLC_BYTES_8, fault_frame);
+    ExpectOutput(0, 0, 0, 0);
+    Request(false, true);
+    assert(feedback.wheel_online_mask == 0x0b && feedback.wheel_fault_latched);
+    ReceiveHealthyWheels(2, 3);
+    Request(true, false);
+    assert(feedback.wheel_online_mask == 0x0f && feedback.wheel_fault_latched);
+    Rearm();
+    Receive(0, FDCAN_DLC_BYTES_8, fault_frame);
+    ReceiveHealthyWheels(0, 1);
+    ExpectOutput(0, 0, 0, 0);
+    Request(true, false);
+    assert(feedback.wheel_online_mask == 0x0f && feedback.wheel_fault_latched);
+    Rearm();
+
+    time_ms = 20;
+    /* Wheel 0's previous frame is still in the BSP buffers when this HAL read fails. */
+    rx_read_fails = true;
+    Receive(0, FDCAN_DLC_BYTES_8, healthy_frame);
+    rx_read_fails = false;
+    ReceiveHealthyWheels(1, 4);
+    time_ms = 21;
+    ExpectOutput(0, 0, 0, 0);
+    time_ms = 22;
+    ReceiveHealthyWheels(0, 1);
+    Request(true, false);
+    assert(feedback.wheel_online_mask == 0x0f && feedback.wheel_fault_latched);
+    ExpectOutput(0, 0, 0, 0);
+    Rearm();
+
+    for (time_ms = 27; time_ms < 52; time_ms += 5)
+        ReceiveHealthyWheels(0, 4);
+    ExpectOutput(0, 0, 0, 0);
+    Request(true, false);
+    assert(feedback.wheel_fault_latched);
+    Rearm();
+
+    ChassisTask();
+    ExpectOutput(0, 0, 0, 0);
+    Request(true, false);
+    stop_during_pack = 2;
+    ExpectOutput(0, 0, 0, 0);
+    assert(stop_during_pack == 0);
+
+    /* The real BSP checks the FIFO once without reading the busy-wait clock. */
+    for (unsigned failure = 0; failure < 2; ++failure)
+    {
+        Request(true, false);
+        ExpectOutput(-80, -80, -80, -80);
+        const unsigned sent_before = sent;
+        const unsigned checks_before = fifo_checks;
+        fifo_free = failure != 0;
+        enqueue_fails = failure != 0;
+        DJIMotorControl();
+        assert(sent == sent_before && fifo_checks == checks_before + 1 && irq_mask == 0);
+        fifo_free = true;
+        enqueue_fails = false;
+        ExpectOutput(0, 0, 0, 0);
+        Request(true, false);
+        assert(feedback.wheel_fault_latched);
+        Rearm();
+    }
+    assert(clock_reads == 0);
+}
+#else
+static void TestDefaultAndFeedbackFormats(void)
+{
+    DJIMotorControl();
+    assert(filter_count == 0 && sent == 0 && fifo_checks == 0);
+
+    Motor_Init_Config_s config = {
+        .motor_type = M3508,
+        .can_init_config = {.can_handle = &hfdcan1, .tx_id = 1},
+    };
+    DJIMotorInstance *legacy = DJIMotorInit(&config);
+    assert(legacy != NULL);
+    DJIMotorSetRef(legacy, 123.0f);
+    ExpectOutput(123, 0, 0, 0);
+    assert(clock_reads == 1 && fifo_checks == 1);
+
+    config.can_init_config.tx_id = 2;
+    DJIMotorInstance *c620 = DJIMotorInitWheel(&config, 80, 20, 30);
+    config.can_init_config.tx_id = 3;
+    DJIMotorInstance *p630 = DJIMotorInitP630Wheel(&config, 80, 20, 30);
+    assert(c620 != NULL && p630 != NULL);
+    assert(!DJIMotorFeedbackOnline(c620) && !DJIMotorFeedbackOnline(p630));
+
+    const uint8_t frame[8] = {0x12, 0x34, 0xff, 0xfd, 0xff, 0x9c, 0xfd, 7};
+    Receive(1, FDCAN_DLC_BYTES_8, frame);
+    Receive(2, FDCAN_DLC_BYTES_8, frame);
+    assert(c620->measure.temperature == 253 && DJIMotorFeedbackOnline(c620));
+    assert(p630->measure.temperature == -3 && p630->esc_fault_code == 7);
+    assert(p630->measure.ecd == 0x1234 && p630->measure.speed_aps < 0 && p630->measure.real_current < 0);
+    assert(!DJIMotorFeedbackOnline(p630));
+    __disable_irq();
+    assert(!DJIMotorTakeDriveFault(c620));
+    assert(DJIMotorTakeDriveFault(p630));
+    __set_PRIMASK(0);
+    Receive(2, FDCAN_DLC_BYTES_8, (uint8_t[8]){0});
+    assert(DJIMotorFeedbackOnline(p630) && p630->esc_fault_code == 0);
+}
+#endif
+
+int main(void)
+{
+    ChassisInit();
+    Request(true, false);
+    assert(published == 1 && feedback.wheel_online_mask == 0 && feedback.wheel_fault_latched);
+#if MC02_CHASSIS_PROFILE_CONFIRMED
+    TestConfirmedProfile();
+    puts("Synthetic chassis profile, CAN group and P630 fault interlocks passed");
+#else
+    TestDefaultAndFeedbackFormats();
+    puts("Default chassis stayed passive and legacy/P630 feedback formats passed");
+#endif
+    return 0;
+}

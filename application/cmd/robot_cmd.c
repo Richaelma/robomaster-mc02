@@ -62,38 +62,41 @@ static float DBUSNormalizedAxis(int16_t value)
 }
 #endif
 
-static OperatorPlanar_s ReadOperator(OperatorInput_s *input)
+static OperatorMotion_s ReadOperator(OperatorInput_s *input)
 {
 #if MC02_OPERATOR_USE_VTM
     VtmOperatorSample_s remote = {0};
     input->online = VtmOperatorRead(&remote);
     input->epoch = remote.epoch;
     if (!input->online || remote.paused || remote.mode == VTM_OPERATOR_MODE_S)
-        return (OperatorPlanar_s){0};
+        return (OperatorMotion_s){0};
     input->mode = 1;
     input->stop_selected = remote.mode == VTM_OPERATOR_MODE_C;
     input->run_selected = remote.mode == VTM_OPERATOR_MODE_N;
-    const uint8_t keys = remote.wasd & OPERATOR_WASD_MASK;
+    const uint8_t keys = remote.motion_keys;
     input->neutral = remote.sticks_neutral && keys == 0;
-    return OperatorWASD(keys);
+    return OperatorKeyboard(keys);
 #else
     RC_ctrl_t remote = {0};
     input->online = RemoteControlRead(&remote, &input->epoch);
     if (!input->online || switch_is_mid(remote.rc.switch_left))
-        return (OperatorPlanar_s){0};
+        return (OperatorMotion_s){0};
     const bool keyboard = switch_is_up(remote.rc.switch_left);
     input->mode = keyboard ? 2 : 1;
     input->stop_selected = switch_is_down(remote.rc.switch_right);
     input->run_selected = switch_is_up(remote.rc.switch_right);
-    const uint8_t keys = remote.key[KEY_PRESS].keys & OPERATOR_WASD_MASK;
+    const uint8_t keys = remote.key[KEY_PRESS].keys & OPERATOR_MOTION_KEYS;
     input->neutral = keys == 0 && DBUSStickNeutral(remote.rc.rocker_l_) &&
                      DBUSStickNeutral(remote.rc.rocker_l1) && DBUSStickNeutral(remote.rc.rocker_r_) &&
                      DBUSStickNeutral(remote.rc.rocker_r1);
     if (keyboard)
-        return OperatorWASD(keys);
-    // Positive body X points forward, positive body Y points left.
-    return (OperatorPlanar_s){DBUSNormalizedAxis(remote.rc.rocker_r1),
-                              -DBUSNormalizedAxis(remote.rc.rocker_r_)};
+        return OperatorKeyboard(keys);
+    // 两个右杆轴控制平移，左杆横轴控制车体转向。
+    return (OperatorMotion_s){
+        .forward = DBUSNormalizedAxis(remote.rc.rocker_r1),
+        .left = -DBUSNormalizedAxis(remote.rc.rocker_r_),
+        .yaw = -DBUSNormalizedAxis(remote.rc.rocker_l_),
+    };
 #endif
 }
 
@@ -115,17 +118,20 @@ void RobotCMDInit(void)
 void RobotCMDTask(void)
 {
     OperatorInput_s input = {0};
-    const OperatorPlanar_s axis = ReadOperator(&input);
+    const OperatorMotion_s axis = ReadOperator(&input);
     Chassis_Upload_Data_s feedback = {0};
     const bool have_feedback = SubGetMessage(mvp_chassis_feed, &feedback);
 #if MC02_CHASSIS_PROFILE_CONFIRMED
-    const float limit = MC02_OPERATOR_MAX_LINEAR_MM_S;
+    const float linear_limit = MC02_OPERATOR_MAX_LINEAR_MM_S;
+    const float yaw_limit = MC02_OPERATOR_MAX_YAW_RAD_S;
 #else
-    const float limit = 0.0f;
+    const float linear_limit = 0.0f;
+    const float yaw_limit = 0.0f;
 #endif
     const bool drive_ready = have_feedback && !feedback.wheel_fault_latched &&
                              feedback.wheel_online_mask == MC02_CHASSIS_ALL_WHEELS_MASK &&
-                             isfinite(limit) && limit > 0.0f;
+                             isfinite(linear_limit) && linear_limit > 0.0f &&
+                             isfinite(yaw_limit) && yaw_limit > 0.0f;
     const bool drive_enabled = OperatorUpdate(&operator_state, &input, drive_ready);
     Chassis_Ctrl_Cmd_s command = {
         .chassis_mode = CHASSIS_ZERO_FORCE,
@@ -133,9 +139,10 @@ void RobotCMDTask(void)
     };
     if (drive_enabled)
     {
-        const OperatorPlanar_s velocity = OperatorLimitPlanar(axis, limit);
+        const OperatorMotion_s velocity = OperatorLimitMotion(axis, linear_limit, yaw_limit);
         command.vx = velocity.forward;
         command.vy = velocity.left;
+        command.wz = velocity.yaw;
         command.chassis_mode = CHASSIS_NO_FOLLOW;
         command.drive_enabled = 1;
     }

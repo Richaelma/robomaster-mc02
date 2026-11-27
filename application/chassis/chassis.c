@@ -14,6 +14,8 @@
 #include "dji_motor.h"
 #include "omni_kinematics.h"
 #include "message_center.h"
+#include <math.h>
+#include <stddef.h>
 
 #ifdef CHASSIS_BOARD
 #include "can_comm.h"
@@ -91,7 +93,7 @@ static bool InitWheels(void)
         config.can_init_config.tx_id = ids[wheel];
         config.controller_setting_init_config.motor_reverse_flag =
             directions[wheel] < 0 ? MOTOR_DIRECTION_REVERSE : MOTOR_DIRECTION_NORMAL;
-        wheel_motors[wheel] = DJIMotorInitWheel(
+        wheel_motors[wheel] = DJIMotorInitP630Wheel(
             &config, MC02_CHASSIS_MAX_CURRENT_COMMAND, MC02_CHASSIS_FEEDBACK_TIMEOUT_MS,
             MC02_CHASSIS_COMMAND_TIMEOUT_MS);
         if (wheel_motors[wheel] == NULL)

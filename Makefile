@@ -145,6 +145,7 @@ modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
 application/gimbal/gimbal.c \
 application/chassis/chassis.c \
+application/chassis/omni_kinematics.c \
 application/shoot/shoot.c \
 application/cmd/robot_cmd.c \
 application/robot.c \
@@ -157,6 +158,18 @@ Middlewares/Third_Party/SEGGER/RTT/SEGGER_RTT_ASM_ARMv7M.s
 
 # ASM sources
 ASMM_SOURCES = 
+
+ifeq ($(BENCH),j4310)
+# 独立接收台架镜像，不链接整车入口或控制任务。
+TARGET = MC02_J4310_RX
+BUILD_DIR = build/j4310-bench
+ASM_SOURCES = startup_stm32h723xx.s
+J4310_HAL = stm32h7xx_hal stm32h7xx_hal_cortex stm32h7xx_hal_fdcan \
+            stm32h7xx_hal_gpio stm32h7xx_hal_rcc stm32h7xx_hal_rcc_ex
+C_SOURCES = bench/j4310/j4310_bench_main.c modules/motor/DMmotor/dm_feedback.c \
+            Core/Src/system_stm32h7xx.c \
+            $(addprefix Drivers/STM32H7xx_HAL_Driver/Src/,$(addsuffix .c,$(J4310_HAL)))
+endif
 
 
 #######################################
@@ -289,10 +302,18 @@ LDSCRIPT = STM32H723VGTx_FLASH.ld
 # libraries
 LIBS = -lc -lm -lnosys -larm_cortexM7lfdp_math
 LIBDIR = -LDrivers/CMSIS/DSP/Lib/GCC
+ifeq ($(BENCH),j4310)
+LIBS = -lc -lm -lnosys
+LIBDIR =
+endif
 LDFLAGS = $(MCU) -specs=nano.specs -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(BUILD_DIR)/$(TARGET).map,--cref -Wl,--gc-sections,--print-memory-usage
 
 # default action: build all
+ifeq ($(BENCH),j4310)
+all: $(BUILD_DIR)/$(TARGET).elf
+else
 all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET).bin
+endif
 
 
 
@@ -327,7 +348,11 @@ $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf | $(BUILD_DIR)
 	$(BIN) $< $@	
 	
 $(BUILD_DIR):
-	mkdir $@		
+ifeq ($(OS),Windows_NT)
+	mkdir "$(subst /,\,$@)"
+else
+	mkdir -p "$@"
+endif
 
 #######################################
 # clean up

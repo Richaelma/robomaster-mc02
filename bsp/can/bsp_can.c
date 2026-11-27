@@ -274,19 +274,15 @@ static void FDCANFIFOxCallback(FDCAN_HandleTypeDef *_hfdcan, uint32_t fifox)
 {
     static FDCAN_RxHeaderTypeDef rxconf; // 同上
 	static uint16_t DataLength = 0;
-    static uint8_t fdcan_rx_buff[8];
+    // HAL 先按 DLC 拷贝，再由本层检查经典 CAN 的长度上限。
+    static uint8_t fdcan_rx_buff[64];
     while (HAL_FDCAN_GetRxFifoFillLevel(_hfdcan, fifox)) // FIFO不为空,有可能在其他中断时有多帧数据进入
     {
-        HAL_FDCAN_GetRxMessage(_hfdcan, fifox, &rxconf, fdcan_rx_buff); // 从FIFO中获取数据
-		//解析数据长度，@Todo 此处在用新版本重新生成后可能得修改，DataLength可能不需要右移，具体情况具体看	！
-		if(((rxconf.DataLength >> 16) & 0xF)>=0 && ((rxconf.DataLength >> 16) & 0xF)<=8)
-		{
-			DataLength=(rxconf.DataLength >> 16) & 0xF; // 保存接收到的数据长度
-		}
-		else
-		{
-			DataLength=0;
-		}
+        if (HAL_FDCAN_GetRxMessage(_hfdcan, fifox, &rxconf, fdcan_rx_buff) != HAL_OK)
+            break; // 不把上次报文误当成有效反馈。
+        DataLength = (rxconf.DataLength >> 16) & 0xFu; // 本版 HAL 以寄存器位移编码 DLC。
+        if (DataLength > 8u)
+            DataLength = 0;
         if(rxconf.RxFrameType==FDCAN_DATA_FRAME && rxconf.IdType==FDCAN_STANDARD_ID)
         {
         	for (size_t i = 0; i < idx; ++i)

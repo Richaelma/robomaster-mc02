@@ -66,15 +66,16 @@ int main(void)
     input.stop_selected = false;
     assert(!OperatorUpdate(&state, &input, true));
 
-    OperatorPlanar_s motion = OperatorWASD(OPERATOR_KEY_W | OPERATOR_KEY_A);
-    assert(motion.forward == 1.0f && motion.left == 1.0f);
-    motion = OperatorLimitPlanar(motion, 100.0f);
+    OperatorMotion_s motion = OperatorKeyboard(OPERATOR_KEY_W | OPERATOR_KEY_A | OPERATOR_KEY_Q);
+    assert(motion.forward == 1.0f && motion.left == 1.0f && motion.yaw == 1.0f);
+    motion = OperatorLimitMotion(motion, 100.0f, 1.25f);
     assert(fabsf(hypotf(motion.forward, motion.left) - 100.0f) < 1e-4f);
-    motion = OperatorWASD(OPERATOR_KEY_S | OPERATOR_KEY_D);
-    assert(motion.forward == -1.0f && motion.left == -1.0f);
-    motion = OperatorWASD(OPERATOR_WASD_MASK);
-    assert(motion.forward == 0.0f && motion.left == 0.0f);
-    motion = OperatorLimitPlanar(OperatorWASD(OPERATOR_KEY_W), NAN);
-    assert(motion.forward == 0.0f && motion.left == 0.0f);
+    assert(motion.yaw == 1.25f);
+    motion = OperatorKeyboard(OPERATOR_KEY_S | OPERATOR_KEY_D | OPERATOR_KEY_E);
+    assert(motion.forward == -1.0f && motion.left == -1.0f && motion.yaw == -1.0f);
+    motion = OperatorKeyboard(OPERATOR_MOTION_KEYS);
+    assert(motion.forward == 0.0f && motion.left == 0.0f && motion.yaw == 0.0f);
+    motion = OperatorLimitMotion((OperatorMotion_s){.yaw = -2.0f}, 100.0f, 1.25f);
+    assert(motion.yaw == -1.25f);
     return 0;
 }

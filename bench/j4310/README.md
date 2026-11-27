@@ -1,0 +1,19 @@
+# J4310 单电机 CAN 反馈监听
+
+台架镜像用于查看独立 CAN3 总线上的达妙 J4310 反馈。STM32 的 FDCAN3 工作在静默监听模式，TX 缓冲区和 FIFO 均为零，PD12 接收 CAN3，PD13 作为普通 GPIO 保持隐性高电平。镜像从自己的 `main` 进入，链接范围为 STM32 HAL、CMSIS 和纯反馈解码器。 [MC02 资源表](../../.Doc/MC02_RESOURCE_MAP.md) · [入口源码](j4310_bench_main.c)
+
+## 离线验证
+
+下列命令为独立 ELF 编译示例，`0x6A1` 和 `0x9` 是合成测试 ID。实际台架参数以电机的 CAN 波特率、Master ID 和节点 ID 读回值为准。台架镜像使用 24 MHz 晶振和 1 Mbit/s 经典 CAN。更换编译参数时使用新的 `BUILD_DIR`，避免复用旧参数生成的对象文件。
+
+```powershell
+mingw32-make BENCH=j4310 "EXTRA_DEFS=-DMC02_J4310_BENCH_MASTER_ID=0x6A1u -DMC02_J4310_BENCH_NODE_ID=0x9u" build/j4310-bench/MC02_J4310_RX.elf
+```
+
+主机测试覆盖位置、速度和扭矩的 16/12/12 位拆解，量程端点与中间值，状态与温度，错误 ID、错误长度和历史寄存器响应样本。论文阶段一的 298 行历史 CSV 通过同一解码器回放。在历史 ID 下，174 行寄存器应答进入歧义计数，124 行上位机记录被拒绝，候选反馈为 0。状态反馈和量程换算通过合成向量验证。 [测试源码](../../tests/dm_feedback_test.c)
+
+## 诊断数据
+
+查看调试器中的 `J4310_Bench`，其中有 CAN 初始化状态、最近的原始数据、解码结果、候选帧数、歧义帧数、拒绝帧数和 FIFO 溢出事件数。收到候选反馈后的 100 ms 内，`feedback_recent` 保持为 1。静默监听器只观察已有的合法 CAN 流量，状态反馈可能需要有源 CAN 端产生且正确应答。8 字节寄存器应答与状态反馈存在相同 ID 和字节形状的情况，匹配寄存器特征的帧计入 `ambiguous_frames`。 [反馈解码器](../../modules/motor/DMmotor/dm_feedback.c) · [达妙 J4310-2EC V1.2 产品页](https://www.mdmbot.com/index.php?c=show&id=125) · [达妙协议资料](https://github.com/dmBots/damiao-document)
+
+默认换算范围采用论文阶段一电机的读回记录，位置 ±12.5 rad、速度 ±30 rad/s、扭矩 ±10 N·m。更换电机后可通过 `MC02_J4310_BENCH_PMAX`、`MC02_J4310_BENCH_VMAX` 和 `MC02_J4310_BENCH_TMAX` 指定该电机量程。原始整数独立于换算范围保留。 [台架配置](j4310_bench_main.c)

@@ -66,8 +66,9 @@ static bool DecodeFrame(VtmOperatorSample_s *sample)
     sample->mode = (VtmOperatorMode_e)mode;
     sample->paused = (frame[7] & 0x40u) != 0u;
     sample->sticks_neutral = sticks_neutral;
-    sample->wasd = frame[VTM_KEYBOARD_OFFSET] &
-                   (VTM_OPERATOR_KEY_W | VTM_OPERATOR_KEY_S | VTM_OPERATOR_KEY_A | VTM_OPERATOR_KEY_D);
+    sample->motion_keys = frame[VTM_KEYBOARD_OFFSET] &
+        (VTM_OPERATOR_KEY_W | VTM_OPERATOR_KEY_S | VTM_OPERATOR_KEY_A |
+         VTM_OPERATOR_KEY_D | VTM_OPERATOR_KEY_Q | VTM_OPERATOR_KEY_E);
     return true;
 }
 
