@@ -41,6 +41,15 @@ static const OmniGeometry geometry = {
     .max_motor_rpm = MC02_CHASSIS_MAX_MOTOR_RPM,
 };
 
+static const PID_Init_Config_s wheel_speed_pid = {
+    .Kp = MC02_CHASSIS_SPEED_KP,
+    .Ki = MC02_CHASSIS_SPEED_KI,
+    .Kd = MC02_CHASSIS_SPEED_KD,
+    .MaxOut = MC02_CHASSIS_SPEED_OUTPUT_LIMIT,
+    .Improve = PID_Integral_Limit,
+    .IntegralLimit = MC02_CHASSIS_SPEED_INTEGRAL_LIMIT,
+};
+
 static OmniKinematics wheel_kinematics;
 static DJIMotorInstance *wheel_motors[OMNI_WHEEL_COUNT];
 static bool wheels_configured;
@@ -55,8 +64,14 @@ static bool InitWheels(void)
         MC02_WHEEL_LB_DIRECTION, MC02_WHEEL_RB_DIRECTION,
     };
 
-    if (!OmniKinematicsInit(&wheel_kinematics, &geometry) || !isfinite(MC02_CHASSIS_SPEED_KP) ||
-        MC02_CHASSIS_SPEED_KP <= 0.0f || MC02_CHASSIS_MAX_CURRENT_COMMAND <= 0 ||
+    if (!OmniKinematicsInit(&wheel_kinematics, &geometry) ||
+        !isfinite(wheel_speed_pid.Kp) || wheel_speed_pid.Kp <= 0.0f ||
+        !isfinite(wheel_speed_pid.Ki) || wheel_speed_pid.Ki < 0.0f ||
+        !isfinite(wheel_speed_pid.Kd) || wheel_speed_pid.Kd < 0.0f ||
+        !isfinite(wheel_speed_pid.IntegralLimit) || wheel_speed_pid.IntegralLimit < 0.0f ||
+        !isfinite(wheel_speed_pid.MaxOut) || wheel_speed_pid.MaxOut <= 0.0f ||
+        wheel_speed_pid.MaxOut > MC02_CHASSIS_MAX_CURRENT_COMMAND ||
+        MC02_CHASSIS_MAX_CURRENT_COMMAND <= 0 ||
         MC02_CHASSIS_MAX_CURRENT_COMMAND > DJI_M3508_MAX_CURRENT_COMMAND)
         return false;
 
@@ -74,12 +89,7 @@ static bool InitWheels(void)
 
     Motor_Init_Config_s config = {
         .can_init_config.can_handle = MC02_CHASSIS_CAN_HANDLE,
-        .controller_param_init_config = {
-            .speed_PID = {
-                .Kp = MC02_CHASSIS_SPEED_KP,
-                .MaxOut = MC02_CHASSIS_MAX_CURRENT_COMMAND,
-            },
-        },
+        .controller_param_init_config.speed_PID = wheel_speed_pid,
         .controller_setting_init_config = {
             .angle_feedback_source = MOTOR_FEED,
             .speed_feedback_source = MOTOR_FEED,

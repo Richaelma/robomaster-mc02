@@ -9,7 +9,10 @@
  * @copyrightCopyright (c) 2022 HNU YueLu EC all rights reserved
  */
 #include "controller.h"
-#include "memory.h"
+#include <stddef.h>
+
+_Static_assert(offsetof(PIDInstance, Measure) == sizeof(PID_Init_Config_s),
+               "PID configuration must match the instance prefix");
 
 /* ----------------------------下面是pid优化环节的实现---------------------------- */
 
@@ -26,10 +29,11 @@ static void f_Changing_Integration_Rate(PIDInstance *pid)
     if (pid->Err * pid->Iout > 0)
     {
         // 积分呈累积趋势
-        if (abs(pid->Err) <= pid->CoefB)
+        const float magnitude = fabsf(pid->Err);
+        if (magnitude <= pid->CoefB)
             return; // Full integral
-        if (abs(pid->Err) <= (pid->CoefA + pid->CoefB))
-            pid->ITerm *= (pid->CoefA - abs(pid->Err) + pid->CoefB) / pid->CoefA;
+        if (magnitude <= (pid->CoefA + pid->CoefB))
+            pid->ITerm *= (pid->CoefA - magnitude + pid->CoefB) / pid->CoefA;
         else // 最大阈值,不使用积分
             pid->ITerm = 0;
     }
@@ -37,27 +41,18 @@ static void f_Changing_Integration_Rate(PIDInstance *pid)
 
 static void f_Integral_Limit(PIDInstance *pid)
 {
-    static float temp_Output, temp_Iout;
-    temp_Iout = pid->Iout + pid->ITerm;
-    temp_Output = pid->Pout + pid->Iout + pid->Dout;
-    if (abs(temp_Output) > pid->MaxOut)
-    {
-        if (pid->Err * pid->Iout > 0) // 积分却还在累积
-        {
-            pid->ITerm = 0; // 当前积分项置零
-        }
-    }
+    const float limit = isfinite(pid->IntegralLimit) ? fmaxf(0.0f, pid->IntegralLimit) : 0.0f;
+    const float integral = fminf(fmaxf(pid->Iout, -limit), limit);
+    float next_integral = fminf(fmaxf(integral + pid->ITerm, -limit), limit);
+    const float pd = pid->Pout + pid->Dout;
 
-    if (temp_Iout > pid->IntegralLimit)
-    {
-        pid->ITerm = 0;
-        pid->Iout = pid->IntegralLimit;
-    }
-    if (temp_Iout < -pid->IntegralLimit)
-    {
-        pid->ITerm = 0;
-        pid->Iout = -pid->IntegralLimit;
-    }
+    // 积分可以到达饱和边界或向内退回；饱和时不再向外累积。
+    if (next_integral > integral)
+        next_integral = fminf(next_integral, fmaxf(integral, pid->MaxOut - pd));
+    else if (next_integral < integral)
+        next_integral = fmaxf(next_integral, fminf(integral, -pid->MaxOut - pd));
+    pid->Iout = integral;
+    pid->ITerm = next_integral - integral;
 }
 
 // 微分先行(仅使用反馈值而不计参考输入的微分)
@@ -69,15 +64,15 @@ static void f_Derivative_On_Measurement(PIDInstance *pid)
 // 微分滤波(采集微分时,滤除高频噪声)
 static void f_Derivative_Filter(PIDInstance *pid)
 {
-    pid->Dout = pid->Dout * pid->dt / (pid->Derivative_LPF_RC + pid->dt) +
-                pid->Last_Dout * pid->Derivative_LPF_RC / (pid->Derivative_LPF_RC + pid->dt);
+    const float alpha = pid->dt / (pid->Derivative_LPF_RC + pid->dt);
+    pid->Dout = alpha * pid->Dout + (1.0f - alpha) * pid->Last_Dout;
 }
 
 // 输出滤波
 static void f_Output_Filter(PIDInstance *pid)
 {
-    pid->Output = pid->Output * pid->dt / (pid->Output_LPF_RC + pid->dt) +
-                  pid->Last_Output * pid->Output_LPF_RC / (pid->Output_LPF_RC + pid->dt);
+    const float alpha = pid->dt / (pid->Output_LPF_RC + pid->dt);
+    pid->Output = alpha * pid->Output + (1.0f - alpha) * pid->Last_Output;
 }
 
 // 输出限幅
@@ -127,14 +122,15 @@ static void f_PID_ErrorHandle(PIDInstance *pid)
  */
 void PIDInit(PIDInstance *pid, PID_Init_Config_s *config)
 {
-    // config的数据和pid的部分数据是连续且相同的的,所以可以直接用memcpy
-    // @todo: 不建议这样做,可扩展性差,不知道的开发者可能会误以为pid和config是同一个结构体
-    // 后续修改为逐个赋值
-    memset(pid, 0, sizeof(PIDInstance));
-    // utilize the quality of struct that its memeory is continuous
     memcpy(pid, config, sizeof(PID_Init_Config_s));
-    // set rest of memory to 0
-    DWT_GetDeltaT(&pid->DWT_CNT);
+    PIDReset(pid);
+}
+
+void PIDReset(PIDInstance *pid)
+{
+    const size_t offset = offsetof(PIDInstance, Measure);
+    memset((unsigned char *)pid + offset, 0, sizeof(*pid) - offset);
+    (void)DWT_GetDeltaT(&pid->DWT_CNT);
 }
 
 /**
@@ -150,51 +146,70 @@ float PIDCalculate(PIDInstance *pid, float measure, float ref)
     if (pid->Improve & PID_ErrorHandle)
         f_PID_ErrorHandle(pid);
 
-    pid->dt = DWT_GetDeltaT(&pid->DWT_CNT); // 获取两次pid计算的时间间隔,用于积分和微分
+    const float elapsed = DWT_GetDeltaT(&pid->DWT_CNT);
+    pid->dt = isfinite(elapsed) && elapsed > 0.0f ? elapsed : 0.0f;
 
-    // 保存上次的测量值和误差,计算当前error
     pid->Measure = measure;
     pid->Ref = ref;
     pid->Err = pid->Ref - pid->Measure;
-
-    // 如果在死区外,则计算PID
-    if (abs(pid->Err) > pid->DeadBand)
+    if (!isfinite(pid->Err) || !isfinite(pid->MaxOut) || pid->MaxOut < 0.0f)
     {
-        // 基本的pid计算,使用位置式
-        pid->Pout = pid->Kp * pid->Err;
-        pid->ITerm = pid->Ki * pid->Err * pid->dt;
-        pid->Dout = pid->Kd * (pid->Err - pid->Last_Err) / pid->dt;
+        PIDReset(pid);
+        return 0.0f;
+    }
 
-        // 梯形积分
-        if (pid->Improve & PID_Trapezoid_Intergral)
-            f_Trapezoid_Intergral(pid);
-        // 变速积分
-        if (pid->Improve & PID_ChangingIntegrationRate)
-            f_Changing_Integration_Rate(pid);
-        // 微分先行
-        if (pid->Improve & PID_Derivative_On_Measurement)
-            f_Derivative_On_Measurement(pid);
-        // 微分滤波器
-        if (pid->Improve & PID_DerivativeFilter)
-            f_Derivative_Filter(pid);
-        // 积分限幅
+    pid->ITerm = 0.0f;
+    pid->Dout = 0.0f;
+    if (fabsf(pid->Err) > pid->DeadBand)
+    {
+        pid->Pout = pid->Kp * pid->Err;
+        // 没有经过有效时间时只使用 P 和已累积的 I。
+        if (pid->dt > 0.0f)
+        {
+            pid->ITerm = pid->Ki * pid->Err * pid->dt;
+            if ((pid->Improve & PID_Trapezoid_Intergral) && pid->HasHistory)
+                f_Trapezoid_Intergral(pid);
+            if (pid->Improve & PID_ChangingIntegrationRate)
+                f_Changing_Integration_Rate(pid);
+
+            // 首个有效样本建立历史，重启时不从零测量值求微分。
+            if (pid->HasHistory && pid->Kd != 0.0f)
+            {
+                if (pid->Improve & PID_Derivative_On_Measurement)
+                    f_Derivative_On_Measurement(pid);
+                else
+                    pid->Dout = pid->Kd * (pid->Err - pid->Last_Err) / pid->dt;
+                if ((pid->Improve & PID_DerivativeFilter) &&
+                    isfinite(pid->Derivative_LPF_RC) && pid->Derivative_LPF_RC > 0.0f)
+                    f_Derivative_Filter(pid);
+            }
+        }
+
+        if (!isfinite(pid->Pout) || !isfinite(pid->ITerm) || !isfinite(pid->Dout))
+        {
+            PIDReset(pid);
+            return 0.0f;
+        }
         if (pid->Improve & PID_Integral_Limit)
             f_Integral_Limit(pid);
 
-        pid->Iout += pid->ITerm;                         // 累加积分
-        pid->Output = pid->Pout + pid->Iout + pid->Dout; // 计算输出
+        pid->Iout += pid->ITerm;
+        pid->Output = pid->Pout + pid->Iout + pid->Dout;
+        if (!isfinite(pid->Iout) || !isfinite(pid->Output))
+        {
+            PIDReset(pid);
+            return 0.0f;
+        }
 
-        // 输出滤波
-        if (pid->Improve & PID_OutputFilter)
+        if ((pid->Improve & PID_OutputFilter) && pid->dt > 0.0f &&
+            isfinite(pid->Output_LPF_RC) && pid->Output_LPF_RC > 0.0f)
             f_Output_Filter(pid);
-
-        // 输出限幅
         f_Output_Limit(pid);
     }
-    else // 进入死区, 则清空积分和输出
+    else // 死区抑制本次输出，保留积分累计值。
     {
-        pid->Output = 0;
-        pid->ITerm = 0;
+        pid->Pout = 0.0f;
+        pid->Output = 0.0f;
     }
 
     // 保存当前数据,用于下次计算
@@ -203,6 +218,7 @@ float PIDCalculate(PIDInstance *pid, float measure, float ref)
     pid->Last_Dout = pid->Dout;
     pid->Last_Err = pid->Err;
     pid->Last_ITerm = pid->ITerm;
+    pid->HasHistory = 1U;
 
     return pid->Output;
 }

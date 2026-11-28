@@ -14,10 +14,10 @@ SEASKY = "modules/master_machine"
 VTM_PLATFORM = "tests/vtm_operator_stubs"
 CHASSIS_DRIVE = (
     "-Itests/chassis_drive_stubs", "-Iapplication", "-Iapplication/chassis",
-    "-Imodules", "-Imodules/motor", "-Imodules/motor/DJImotor", "-Imodules/daemon",
+    "-Imodules", "-Imodules/algorithm", "-Imodules/motor", "-Imodules/motor/DJImotor", "-Imodules/daemon",
     "-Imodules/message_center", "-Ibsp/can", "tests/test_chassis_drive.c",
     "application/chassis/chassis.c", "application/chassis/omni_kinematics.c",
-    "modules/motor/DJImotor/dji_motor.c", "bsp/can/bsp_can.c", "-lm",
+    "modules/motor/DJImotor/dji_motor.c", "bsp/can/bsp_can.c", "modules/algorithm/controller.c", "-lm",
 )
 
 CASES = (
@@ -26,6 +26,10 @@ CASES = (
         "application/chassis/omni_kinematics.c", "-lm",
     )),
     ("operator_state", ("-Iapplication/cmd", "tests/test_operator_state.c", "-lm")),
+    ("controller", (
+        "-Imodules/algorithm", "-Itests/chassis_drive_stubs", "tests/test_controller.c",
+        "modules/algorithm/controller.c", "-lm",
+    )),
     ("chassis_drive_default", CHASSIS_DRIVE),
     ("chassis_drive_synthetic", (
         "-include", "tests/fixtures/omni_profile.h", *CHASSIS_DRIVE,

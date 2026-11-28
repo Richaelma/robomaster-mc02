@@ -125,7 +125,7 @@ ITM是instrument trace macrocell指令追踪宏单元的缩写，它用于提供
 
 ![image-20221117121323757](../.assets/image-20221117121323757.png)
 
-不论使用MDK（KEIL）还是VSCode还是Ozone，实际上背后的流程相同。首先GDB会建立TCP/IP端口并提供接口，调试服务器（Server）作为硬件调试器和GDB软件的桥梁，将硬件调试器的相关功能（也就是DBG外设支持的那些功能）映射到GDB的接口上（通过连接到GDB建立的端口）。之后启动调试，将可执行文件下载到目标MCU上，然后从main开始执行
+使用 GDB Server 时，调试客户端通过 TCP/IP 连接服务端，由 OpenOCD 等服务端和探头访问目标芯片。Ozone 也支持直接通过 USB 连接 J-Link 或 J-Trace。启动方式决定是否下载程序，附加到运行中的程序会使用已有固件。 [Ozone 手册](https://www.segger.com/downloads/jlink/UM08025_Ozone.pdf)
 
 > 当然你也可以选择从其他启动点开始执行，调试器开始执行的位置叫做**entry point**。同样，在MCU已经正在运行程序的时候，可以**attach**到程序上开始监控（attach=附加，贴上；很形象了）。
 
@@ -159,25 +159,7 @@ typedef struct
 
 - **软件安装**
 
-队伍NAS和资料硬盘内提供了所有必要的依赖,安装包和插件，目录是`/EC/VSCode+Ozone环境配置`，请以公共账号登陆网盘，ip地址为`49.123.113.2:5212`，账号`public@rm.cloud`,密码`public`。
-
-对于非队内的开发者，我们提供了网盘下载方式。所有安装包也可以在此百度网盘链接下获得：[archive.zip](https://pan.baidu.com/s/1sO_EI4cToyIAcScOQx-JSg?pwd=6666)
-
-```shell
-# 网盘中的文件:
-basic_framework.zip    # 本仓库文件,注意为了保证最新,建议从仓库clone并定时pull（或自动fetch）
-daplink_register_license.rar # daplink license注册机
-gcc-arm-none-eabi-10.3-2021.10-win32.zip # arm-gnu-toolchain，注意，这个版本太老，编译最新的框架可能出现一些编译参数不支持的情况。请通过Msys2直接安装或到arm官网下载最新的12.x版本。
-JLinkARM.dll # 修改过的jlink运行链接库
-JLink_Windows_V722b.exe  # JLink软件包
-mingw-get-setup.exe  # mingw工具链（更推荐的方式是使用msys2安装）
-OpenOCD.zip  # OpenOCD
-Ozone_doc.pdf  # Ozone使用手册
-Ozone_Windows_V324_x86.exe  # Ozone安装包
-VSCodeUserSetup-x64-1.73.1.exe  # VSCode安装包
-# 最佳实践是下载msys2并在mingw64中安装软件包！！！
-# 如果你喜欢clang，可以使用clang下的arm工具链。
-```
+从官方来源获取工具链和调试软件。 [VS Code](https://code.visualstudio.com/Download) · [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads) · [MSYS2](https://www.msys2.org/) · [OpenOCD](https://openocd.org/) · [SEGGER Ozone 与 J-Link](https://www.segger.com/downloads/jlink)
 
 > 2022-12-01更新：
 >
@@ -511,75 +493,19 @@ VSCode `ctrl+,`进入设置，通过`搜索`找到cortex-debug插件的设置。
 
 ## Ozone可视化调试和LOG功能
 
-> ~~Ozone暂时只支持jlink。~~
->
-> 22/11/16**重要更新**：安装Ozone3.24 32-bit和J-Link7.22b目前可以支持Jlink和**dap-link（包括ATK无线调试器）**
-
 ### 软件安装
 
-安装Ozone和J-link工具箱（驱动、gdb以及各种调试工具）。安装包都在网盘里。
-
-**注意，如果希望支持daplink（包括正点原子无线调试器），请务必安装网盘对应的版本（Ozone3.24 32-bit和J-Link7.22b）。**
-
-> 经过测试发现只有32位的ozone3.24支持daplink。
-
-应该先安装Ozone，再安装jlink。以下为步骤：
-
-1. 安装Ozone
-
-   ![image-20221116150122397](../.assets/image-20221116150122397.png)
-
-   这一步注意选择install a new instance（安装一个新的实例）。后续一路确认即可。
-
-2. 安装jlink
-
-   ![image-20221116193340770](../.assets/image-20221116193340770.png)
-
-   这一步注意不要勾选update dll in other application，否则jlink会把ozone里面老的驱动和启动项替代掉。choose destination和ozone一样，选择install a new instance。如果安装了老的相同版本的jlink，请先卸载（版本相同不用管，直接新装一个）。
-
-3. **替换动态链接库**
-
-   **将网盘上下载的`JLinkARM.dll`放到JLink和Ozone的安装目录下，替换原来的库。下载下来的库经过修改，使得J-LinkOB在使用的时候不会报“The JLink is defective"和”you are using a clone version“的错误。**
-
-   **之后如果安装其他版本的jlink，也请注意*==不要勾选==*update DLL in other application，否则会替换掉修改过的动态链接库。**
+安装 SEGGER 原版 Ozone 和探头所需软件。J-Link/J-Trace 使用原生 USB 连接。DAPLink/CMSIS-DAP 使用 Ozone 3.40 或更新版本的 GDB Server 接口，由 OpenOCD 连接探头。Ozone 的评估、非商业及商用授权按 SEGGER 的许可条款办理。 [SEGGER 下载](https://www.segger.com/downloads/jlink) · [第三方探头和许可](https://www.segger.com/news/pr-250909-ozone-simulators/) · [OpenOCD 探头配置](https://openocd.org/doc/html/Debug-Adapter-Configuration.html)
 
 ### 配置调试项目
 
-安装好两个软件之后，打开ozone后会显示一个new project wizard，如果没有打开，在工具栏的File-> New -> New project wizard。
-
-![image-20221113133904084](../.assets/image-20221113133904084.png)
-
-选择M4内核，为了能够查看外设寄存器的值还需要svd文件。所有mcu的svd都在图中的文件夹里提供，当然你也可以使用我们仓库根目录下的文件。
-
-![image-20221116150901418](../.assets/image-20221116150901418.png)
-
-接口选择swd，接口速度不需要太高，如果调试的时候需要观察大量的变量并且使用日志功能，可以调高这个值。如果连接了jlikn，上面的窗口中会显示。如果链接了dap-link，比如无线调试器，会出现Unknown CMSIS-dap。选择你要使用的调试器，然后继续。
-
-![image-20221113134252407](../.assets/image-20221113134252407.png)
-
-选择构建之后生成的.elf文件（在项目文件夹下的build中）。这是调试器专用的文件格式，对其内容感兴趣可以自行搜索细节。此外ozone还支持.bin .hex .axf（最后一个是amr-cc，也就是keil的工具链会生成的）等格式。
-
-![image-20221113134605331](../.assets/image-20221113134605331.png)
-
-这页不要动。如果希望保存jlink的调试日志，最后一个选项选择一个文件或者新建一个日志文件。
+1. 在仓库根目录用 `mingw32-make` 构建，确认生成 `build/Basic_Framework_MC02.elf`。用 Ozone 打开 [h723ozone.jdebug](../h723ozone.jdebug)，工程已选 `STM32H723VG`、SWD 和相对路径的 ELF/SVD。 [SEGGER 器件支持](https://www.segger.com/supported-devices/st/stm32h7/stm32h723vg/)
+2. 本工程默认使用 DAPLink 的 GDB Server，连接本机 `127.0.0.1:3333`。按 [附录 1](#附录-1-用-daplink-连接-ozone) 启动 OpenOCD。使用 J-Link/J-Trace 时，在 Ozone 的 Host Interface 中选 USB。
+3. `Debug → Start Debugging → Attach to Running Program` 附加到已运行的固件。工程默认也采用此模式，附加前确认 ELF 与板上固件匹配。 [Ozone 手册 §§5.3、5.22](https://www.segger.com/downloads/jlink/UM08025_Ozone.pdf)
 
 ### 启用FreeRTOS支持
 
-注意，如果你的代码使用了实时系统，在载入项目的时候Ozone会进行对应的提示。选择载入支持实时系统的插件即可。
-
-如果没有提示，请在console中输入下面的命令然后回车即可：
-
-```shell
-Project.SetOSPlugin(“plugin_name”)
-# plugin_name是启用的实时系统支持插件名
-# 我们要使用的命令是Project.SetOSPlugin ("FreeRTOSPlugin_CM4")
-```
-
-支持的插件在Ozone的安装目录下的`Plugins/OS`目录：
-
-![image-20221119174445067](../.assets/image-20221119174445067.png)
-
-我们的项目是F4的板子，内核时Cortex-M4（CM4），因此选用`FreeRTOSPlugin_CM4.js`（输入的时候js后缀不用输）。 ozone默认输入的命令似乎有误，需要手动修改（这好像和ozone的版本有关，请留意）
+工程按插件名称加载 Ozone 自带的 `FreeRTOSPlugin_Cortex-M`。在 FreeRTOS 调度器运行后，可用 RTOS 窗口观察任务。 [Ozone 手册 §4.18](https://www.segger.com/downloads/jlink/UM08025_Ozone.pdf)
 
 ### 常用调试窗口和功能
 
@@ -616,10 +542,8 @@ Project.SetOSPlugin(“plugin_name”)
 9. 内存视图。可以直接查看任意内存位置的值。
 
 > 再次注意，这些窗口是否开启以及位置都是可以自定义的。
->
-> **另外，如果使用dap-link，调试过程中可能会反复提示没有license，请查阅[附录1](##附录1：为daplink添加license)获取解决方案。**
 
-如果在调试过程中发现bug或者需要更改代码，不需要终止调试或者关闭窗口。直接前往vscode修改并重新编译，Ozone会自动检测到.elf文件的变化，询问你是否重新加载项目。选择是后会自动开始下载并进入调试。
+Ozone 可能在 ELF 更新后提示加载新文件。若当前只观察已有固件，继续使用和板上镜像匹配的 ELF。下载与复位是单独的调试操作。 [Ozone 手册 §5.3](https://www.segger.com/downloads/jlink/UM08025_Ozone.pdf)
 
 - **变量动态查看（可视化）**
 
@@ -686,21 +610,22 @@ CPU选项卡可以查看CPU的寄存器。
 
 退出时可以将调试项目保存在项目的根目录下，方便下次调试使用，不需要重新设置。可以为jlink和daplink分别保存一套调试配置。
 
-## 附录1：为daplink添加license
+## 附录 1 用 DAPLink 连接 Ozone
 
-在网盘上下载`daplink_register_license.rar`，解压出来之后打开。**请关闭杀毒软件。**
+1. 在安装 OpenOCD 后，手动启动本机 GDB Server。下列命令指定 CMSIS-DAP、SWD 和 STM32H7 目标配置，并关闭本次会话的 GDB Flash 编程。 [探头配置](https://openocd.org/doc/html/Debug-Adapter-Configuration.html) · [OpenOCD 0.12 服务配置](https://openocd.org/doc-release/html/Daemon-Configuration.html)
 
-![image-20221116152032104](../.assets/image-20221116152032104.png)
+   ```powershell
+   openocd -f interface/cmsis-dap.cfg -c "transport select swd" -f target/stm32h7x.cfg -c "gdb_flash_program disable"
+   ```
 
-根据Ozone打开时提示的daplink的序列号，将其输入注册机，电机generate，就会生成5个license。
-
-windows菜单搜索J-link license manager，点击添加license，将注册机生成的五个license依次复制黏贴并添加到的license manager中即可。
+2. 打开 `h723ozone.jdebug`，项目已选 **GDB Server**、`127.0.0.1:3333` 和 **Attach to Running Program**。用 `Tools → Debug Settings → Host Interface` 核对本机设置。OpenOCD 默认可能在连接 GDB 客户端时暂停目标，连接前使台架处于安全静止状态。 [SEGGER GDB Server 说明](https://www.segger.com/products/development-tools/ozone-j-link-debugger/technology/ozone-gdb-server-support/) · [OpenOCD 连接事件](https://openocd.org/doc/html/CPU-Configuration.html)
+3. GDB Server 路径可用于符号、断点和寄存器调试。实时数据采样与 RTT 等功能按所用探头、服务端及 Ozone 版本的实际能力验证。 [SEGGER 功能对照](https://www.segger.com/products/development-tools/ozone-j-link-debugger/)
 
 ## 附录2：在VSCode中启用SEGGER RTT日志
 
 若使用Jlink进行调试，只需要在开始调试之前把`log`任务启动，便可以在终端中看到jlink rtt viewer的日志输出。
 
-若使用daplink/cmsis-dap调试，**请使用Jlink调试任务启动**，并且在**调试任务启动之后再打开`log`任务**。
+DAPLink/CMSIS-DAP 的连接方式见上面的附录。使用 OpenOCD 的 RTT 时按所安装版本的 RTT 命令配置。 [OpenOCD RTT 手册](https://openocd.org/doc/html/General-Commands.html#Real-Time-Transfer)
 
 `bsp_log.h`中提供了不同的日志输出接口，包括封装好的三种层级的日志（info warning error），和用户可以自定义输出格式的`PrintLog()`。还提供了一些简单的将浮点数据转化为字符串的函数方便进行日志输出。
 

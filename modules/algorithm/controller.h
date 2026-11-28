@@ -21,10 +21,6 @@
 #include "arm_math.h"
 #include <math.h>
 
-#ifndef abs
-#define abs(x) ((x > 0) ? x : -x)
-#endif
-
 // PID 优化环节使能标志位,通过位与可以判断启用的优化环节;也可以改成位域的形式
 typedef enum
 {
@@ -91,7 +87,8 @@ typedef struct
     float Ref;
 
     uint32_t DWT_CNT;
-    float dt;
+    float dt;                 // 上次计算间隔，单位 s
+    uint8_t HasHistory;       // 上次有效输入可用于微分
 
     PID_ErrorHandler_t ERRORHandler;
 } PIDInstance;
@@ -122,6 +119,9 @@ typedef struct // config parameter
  * @param config PID初始化配置
  */
 void PIDInit(PIDInstance *pid, PID_Init_Config_s *config);
+
+/** 保留参数，清空动态状态并重设计时起点。由所属控制任务调用。 */
+void PIDReset(PIDInstance *pid);
 
 /**
  * @brief 计算PID输出

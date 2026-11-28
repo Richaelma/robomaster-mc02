@@ -72,6 +72,7 @@ typedef struct
     uint32_t last_command_ms;
     volatile uint8_t feedback_seen;
     volatile uint8_t drive_fault;
+    volatile uint8_t speed_pid_restart;
     uint8_t p630_feedback;
     volatile uint8_t esc_fault_code;
 } DJIMotorInstance;

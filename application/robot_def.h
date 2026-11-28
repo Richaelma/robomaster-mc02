@@ -44,7 +44,21 @@
 // 原点选定为车体运动参考点，x 正向为前、y 正向为左。角度从前向逆时针量到轮的正向滚动方向。
 // 每轮中心给出轴距和轮距，计算直接用中心坐标，避免再维护两套尺寸。
 // TODO(台架)：实际轮半径 mm、总减速比、转子 rpm 上限、CAN ID 与电机方向 ±1、
-// 速度环 Kp、原始电流指令上限、手操线速度上限 mm/s 和角速度上限 rad/s。
+// 速度环 Kp、原始电流指令硬上限、手操线速度上限 mm/s 和角速度上限 rad/s。
+// 速度环输入为转子 deg/s，输出与积分限幅均为 CAN 电流指令原始计数。
+// Ki、Kd 和积分限幅先置零，单轮台架实测后再配置。
+#ifndef MC02_CHASSIS_SPEED_KI
+#define MC02_CHASSIS_SPEED_KI 0.0f
+#endif
+#ifndef MC02_CHASSIS_SPEED_KD
+#define MC02_CHASSIS_SPEED_KD 0.0f
+#endif
+#ifndef MC02_CHASSIS_SPEED_INTEGRAL_LIMIT
+#define MC02_CHASSIS_SPEED_INTEGRAL_LIMIT 0.0f
+#endif
+#ifndef MC02_CHASSIS_SPEED_OUTPUT_LIMIT
+#define MC02_CHASSIS_SPEED_OUTPUT_LIMIT MC02_CHASSIS_MAX_CURRENT_COMMAND
+#endif
 #ifndef MC02_CHASSIS_PROFILE_CONFIRMED
 #define MC02_CHASSIS_PROFILE_CONFIRMED 0
 #endif

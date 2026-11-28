@@ -26,16 +26,21 @@ static uint8_t rx_data[8];
 static uint32_t feedback_ids[4];
 static int16_t wheel_tx[4];
 
-static void Request(bool drive, bool clear_fault)
+static void RequestWithSpeed(bool drive, bool clear_fault, float vx)
 {
     command = (Chassis_Ctrl_Cmd_s){
         .drive_enabled = drive,
         .wheel_fault_clear = clear_fault,
         .chassis_mode = drive ? CHASSIS_NO_FOLLOW : CHASSIS_ZERO_FORCE,
-        .vx = drive ? 80.0f : 0.0f,
+        .vx = vx,
     };
     command_ready = true;
     ChassisTask();
+}
+
+static void Request(bool drive, bool clear_fault)
+{
+    RequestWithSpeed(drive, clear_fault, drive ? 80.0f : 0.0f);
 }
 
 uint32_t HAL_GetTick(void) { return time_ms; }
@@ -43,20 +48,17 @@ uint32_t __get_PRIMASK(void) { return irq_mask; }
 void __disable_irq(void) { irq_mask = 1U; }
 void __set_PRIMASK(uint32_t mask) { irq_mask = mask; }
 void StubLog(const char *format, ...) { (void)format; }
-float DWT_GetDeltaT(uint32_t *count) { (void)count; return 0.001f; }
+float DWT_GetDeltaT(uint32_t *count)
+{
+    (void)count;
+    if (stop_during_pack && --stop_during_pack == 0)
+        Request(false, false);
+    return 0.001f;
+}
 float DWT_GetTimeline_ms(void)
 {
     ++clock_reads;
     return (float)time_ms;
-}
-
-void PIDInit(PIDInstance *pid, PID_Init_Config_s *config) { pid->kp = config->Kp; }
-
-float PIDCalculate(PIDInstance *pid, float measure, float reference)
-{
-    if (stop_during_pack && --stop_during_pack == 0)
-        Request(false, false);
-    return pid->kp * (reference - measure);
 }
 
 DaemonInstance *DaemonRegister(Daemon_Init_Config_s *config)
@@ -219,6 +221,56 @@ static void Rearm(void)
     ExpectOutput(-80, -80, -80, -80);
 }
 
+static void AccumulateWheelIntegral(void)
+{
+    for (unsigned i = 0; i < 6; ++i)
+    {
+        ++time_ms;
+        DJIMotorControl();
+    }
+    assert(wheel_tx[0] < -7);
+}
+
+static void CheckFaultRearmRestartsIntegral(float speed_mm_s)
+{
+    ExpectOutput(0, 0, 0, 0);
+    ReceiveHealthyWheels(0, 4);
+    RequestWithSpeed(true, false, speed_mm_s);
+    assert(feedback.wheel_fault_latched);
+    ExpectOutput(0, 0, 0, 0);
+    Request(false, true);
+    RequestWithSpeed(true, false, speed_mm_s);
+    ExpectOutput(-7, -7, -7, -7);
+}
+
+static void TestWheelIntegralReset(void)
+{
+    // 小指令避开输出饱和，实际运行速度环并积累积分。
+    const float debug_speed_mm_s = 4.0f;
+    ReceiveHealthyWheels(0, 4);
+    Request(false, true);
+    ExpectOutput(0, 0, 0, 0);
+    RequestWithSpeed(true, false, debug_speed_mm_s);
+    ExpectOutput(-7, -7, -7, -7);
+    AccumulateWheelIntegral();
+
+    // 停止及再次运行可能落在同一个电机控制周期内。
+    Request(false, false);
+    RequestWithSpeed(true, false, debug_speed_mm_s);
+    ExpectOutput(-7, -7, -7, -7);
+    AccumulateWheelIntegral();
+
+    const uint8_t fault_frame[8] = {[7] = 7};
+    Receive(0, FDCAN_DLC_BYTES_8, fault_frame);
+    CheckFaultRearmRestartsIntegral(debug_speed_mm_s);
+
+    AccumulateWheelIntegral();
+    // 只让第一只轮反馈过期，控制参考仍然有效。
+    time_ms += MC02_CHASSIS_FEEDBACK_TIMEOUT_MS;
+    ReceiveHealthyWheels(1, 4);
+    CheckFaultRearmRestartsIntegral(debug_speed_mm_s);
+}
+
 static void TestConfirmedProfile(void)
 {
     protected_tx = true;
@@ -306,6 +358,7 @@ static void TestConfirmedProfile(void)
         Rearm();
     }
     assert(clock_reads == 0);
+    TestWheelIntegralReset();
 }
 #else
 static void TestDefaultAndFeedbackFormats(void)

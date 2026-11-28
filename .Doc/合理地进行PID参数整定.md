@@ -2,6 +2,26 @@
 
 Ozone的实时变量可视化监测(示波器)功能可以很好地帮助我们观察控制器在时域的表现，典型的有上升时间、超调量和稳态时间等。
 
+## MC02 底盘速度环调试
+
+正式参数集中在 `application/robot_def.h`。`MC02_CHASSIS_SPEED_KP` 由单轮台架实测确认，`MC02_CHASSIS_SPEED_KI`、`MC02_CHASSIS_SPEED_KD` 和积分限幅先置零。PID 输出限幅 `MC02_CHASSIS_SPEED_OUTPUT_LIMIT` 默认为底盘电流指令硬上限 `MC02_CHASSIS_MAX_CURRENT_COMMAND`，二者均用原始计数。MC02 只运行速度环，P630 的 FOC 电流环由 VESC Tool 配置。
+
+Ozone 加载与板上运行程序匹配的 ELF，并通过 Watch 观察现有 PID 实例。以左前轮 `[0]` 为例，其余下标 `[1]`、`[2]`、`[3]` 依次为右前、左后、右后。默认诊断构建未注册四轮，因此只用已有的 `mc02_operator_debug` 查看输入和保护状态。实际底盘配置确认且初始化成功后再解引用下列指针。 [Ozone 连接方法](VSCode%2BOzone使用方法.md)
+
+| 表达式 | 含义 |
+|---|---|
+| `wheel_motors[0]->motor_controller.pid_ref` | 运动学给出的原始轮目标，转子 deg/s |
+| `wheel_motors[0]->motor_controller.speed_PID.Ref` | 应用电机方向后的速度环目标，转子 deg/s |
+| `wheel_motors[0]->measure.speed_aps` | P630 经滤波的转速反馈，转子 deg/s |
+| `wheel_motors[0]->motor_controller.speed_PID.Err` | 速度误差，转子 deg/s |
+| `wheel_motors[0]->motor_controller.speed_PID.Pout`、`Iout`、`Dout`、`Output` | 各项及 PID 限幅输出，原始 CAN 电流请求计数。后三项使用同一路径替换字段名 |
+| `wheel_motors[0]->measure.real_current` | 电调反馈电流的滤波原始计数 |
+| `wheel_motors[0]->esc_fault_code`、`wheel_motors[0]->drive_fault` | 电调报告的故障码、MC02 驱动保护状态 |
+| `wheel_motors[0]->motor_controller.speed_PID.dt`、`wheel_motors[0]->dt` | DWT 测得的 PID 计算间隔和 CAN 反馈间隔，单位均为 s |
+| `mc02_operator_debug.wheel_online_mask`、`mc02_operator_debug.wheel_fault_latched` | 四轮在线位图和轮组故障锁存 |
+
+台架使用现有手操与停车联锁产生测试目标，USART10 仍为与 Ozone 分开的候选输入。调试器可在停止状态下检查 `speed_PID` 的 `Kp`、`Ki`、`Kd`、`IntegralLimit`、`MaxOut`，正式值回填 `robot_def.h`。停车与失联时由电机任务清掉速度环历史，重新使能时刷新 DWT 起点。波形采样能力取决于探头和 GDB 服务端。
+
 ## 调试顺序
 
 先内环，后外环。若有已知的外部扰动如阻力、重力等可以在**保持kp不变**的情况下添加积分环节，并查看达到稳态时积分的输出，该输出值可以作为**前馈**作用通过feedforward_ptr一同送入下一个串级控制器。在没有模型的时候，计算前馈一般通过**数据驱动**的方法，如稳态误差-参考值关系拟合。

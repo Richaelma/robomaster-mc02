@@ -324,6 +324,9 @@ void DJIMotorStop(DJIMotorInstance *motor)
 
 void DJIMotorEnable(DJIMotorInstance *motor)
 {
+    // 由电机任务清理速度环，应用层只标记重新使能事件。
+    if (motor->feedback_timeout_ms != 0 && motor->stop_flag == MOTOR_STOP)
+        motor->speed_pid_restart = 1U;
     motor->stop_flag = MOTOR_ENALBED;
 }
 
@@ -355,6 +358,7 @@ static uint8_t WheelIsInhibited(DJIMotorInstance *motor)
 static void QueueWheelGroup(uint8_t group)
 {
     CANInstance *sender = &sender_assignment[group];
+    uint8_t inhibited = 0U;
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
 
@@ -362,14 +366,17 @@ static void QueueWheelGroup(uint8_t group)
     for (size_t i = 0; i < idx; ++i)
     {
         DJIMotorInstance *motor = dji_motor_instance[i];
-        if (motor->sender_group == group && motor->feedback_timeout_ms != 0 && WheelIsInhibited(motor))
+        if (motor->sender_group == group && motor->feedback_timeout_ms != 0 &&
+            (WheelIsInhibited(motor) || motor->speed_pid_restart))
         {
             memset(sender->tx_buff, 0, sizeof(sender->tx_buff));
+            inhibited = 1U;
             break;
         }
     }
 
-    if (!CANTransmit(sender, 0.0f))
+    const uint8_t queued = CANTransmit(sender, 0.0f);
+    if (!queued)
     {
         for (size_t i = 0; i < idx; ++i)
         {
@@ -379,6 +386,18 @@ static void QueueWheelGroup(uint8_t group)
         }
     }
     __set_PRIMASK(interrupt_mask);
+
+    // 组帧期间发生停机或发送失败时，清掉四轮速度环已积累的状态。
+    if (inhibited || !queued)
+    {
+        for (size_t i = 0; i < idx; ++i)
+        {
+            DJIMotorInstance *motor = dji_motor_instance[i];
+            if (motor->sender_group == group && motor->feedback_timeout_ms != 0 &&
+                motor->motor_controller.speed_PID.HasHistory)
+                PIDReset(&motor->motor_controller.speed_PID);
+        }
+    }
 }
 
 // 为所有电机实例计算三环PID,发送控制报文
@@ -416,6 +435,11 @@ void DJIMotorControl()
         {
             memset(sender_assignment[group].tx_buff + 2 * num, 0, sizeof(uint16_t));
             continue;
+        }
+        if (motor->speed_pid_restart)
+        {
+            motor->speed_pid_restart = 0U;
+            PIDReset(&motor->motor_controller.speed_PID);
         }
         motor_setting = &motor->motor_settings;
         motor_controller = &motor->motor_controller;
