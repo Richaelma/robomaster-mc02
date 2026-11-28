@@ -1,6 +1,7 @@
 /**
  * @file referee_protocol.h
  * @author kidneygood (you@domain.com)
+ * @brief 跃鹿旧赛季数据结构与 UI 参考，当前 USART1 使用独立的通用帧解析器。
  * @version 0.1
  * @date 2022-12-02
  *

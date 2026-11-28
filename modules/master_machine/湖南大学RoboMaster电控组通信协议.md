@@ -55,7 +55,7 @@
 /*更新发送数据帧，并计算发送数据帧长度*/
 void get_protocol_send_data(uint16_t send_id,		 //信号id
 							uint16_t flags_register, // 16位寄存器
-							float *tx_data,			 //待发送的float数据
+							const float *tx_data,	 //待发送的float数据
 							uint8_t float_length,	 // float的数据长度
 							uint8_t *tx_buf,		 //待发送的数据帧
 							uint16_t *tx_buf_len);	 //待发送的数据帧长度
@@ -64,10 +64,7 @@ void get_protocol_send_data(uint16_t send_id,		 //信号id
 将float_data字段准备好放入`tx_data[]`并设置好标志位`flags_register`之后，调用此函数。它将计算循环冗余校验码，并把数据转换成串口发送的格式，放在`tx_buf[]`中。
 
 ```c
-/*接收数据处理*/
-uint16_t get_protocol_info(uint8_t *rx_buf,			 //接收到的原始数据
-						   uint16_t *flags_register, //接收数据的16位寄存器地址
-						   float *rx_data);			 //接收的float数据存储地址
+bool SeaSkyDecodeFrame(const uint8_t *buffer, uint16_t size, SeaSkyFrame *frame);
 ```
 
-将收到的一包原始数据buff地址传入，若校验通过，会把收到的标志位和float数据解析出来，保存在`flags_register*`和 `rx_data[]`中。
+传入完整帧。`SeaSkyDecodeFrame()` 按实际缓冲区长度校验两段 CRC 和载荷结构，返回命令、标志和指向 float32 数据区的只读视图。默认 MC02 固件通过 USB CDC 发送 INS 姿态，独立帧解析由对应接收方调用。

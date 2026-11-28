@@ -7,12 +7,13 @@
 | 功能 | 分配 | 默认状态 |
 | --- | --- | --- |
 | 四轮 M3508 底盘 | FDCAN1，板上 CAN1 | 默认禁止输出。独立 `MC02_CHASSIS_FEEDBACK_ONLY=1` 构建可读电调反馈。 |
-| Yaw、Pitch 两只达妙 J 系列 | FDCAN3，板上 CAN3 | 硬件预留，单板应用禁用。具体型号按铭牌。 |
-| 另两只 P630 | FDCAN2，板上 CAN2 | 硬件资源已分配，单板应用禁用。 |
-| MG 系列设备 | 板上 RS485 | 应用禁用，随整车线束确认使用 P4 或 P5。 |
+| Yaw、Pitch | FDCAN3，板上 CAN3 | 两只 J4310-2EC，整车控制禁用，保留独立监听。 |
+| 两只无减速箱 M3508 / P630 | FDCAN2，板上 CAN2 | 硬件已确认，控制禁用，ID 待读回。 |
+| MG4005E-i10 V3 CAN 版 | FDCAN2，板上 CAN2 | 与两只 P630 共用总线，只读反馈可选，控制禁用。 |
+| 两路 RS485 | P4 / USART2、P5 / USART3 | 通用备用，无电机绑定。 |
 | 裁判状态 | USART1 | 单板接收裁判诊断。[系统架构](SYSTEM_ARCHITECTURE.md) |
-| 本地遥控器 | UART5 RX，板上 DBUS/SBUS 接口 | 默认输入。 |
-| 操作者链路的独立数据口 | USART10，原理图 P15 | 可选 VT03/VT13 手动输入。`MC02_OPERATOR_USE_VTM=0`，默认保持 DBUS。 |
+| 本地遥控器备用 | UART5 RX，板上 DBUS/SBUS 接口 | 保留大疆 DBUS，构建时选 `MC02_OPERATOR_USE_VTM=0`。 |
+| 人工操作输入 | USART10，原理图 P15 | 默认 VT03/VT13 格式，正式图传或透明串口传输均经相同解析器。 |
 | NUC 只读遥测 | 原生 Type-C USB CDC | 当前默认链路，固件以 10 ms 最小间隔发送姿态。 |
 | 摄像头图像 | 摄像头与 NUC 间的图像通道 | 上位机处理图像，MC02 资源表只分配低带宽状态数据。 |
 
@@ -23,8 +24,8 @@ Cube 配置的三路 FDCAN 都使用经典 CAN 和 8 字节数据区。CAN 内�
 | 外设 | MCU RX / TX | PCB 引出 | 应用状态 |
 | --- | --- | --- | --- |
 | FDCAN1 | PD0 / PD1 | CAN1，原理图 P2 | 四轮底盘的现有总线。 |
-| FDCAN2 | PB5 / PB6 | CAN2，原理图 P3 | 新硬件分配给另两只 P630。单板无设备注册，旧超电和双板用途属于原工程。 |
-| FDCAN3 | PD12 / PD13 | CAN3，原理图 P12，扩展座也有该总线 | 分配给 Yaw、Pitch。单板无设备注册，两处引出共享同一总线。 |
+| FDCAN2 | PB5 / PB6 | CAN2，原理图 P3 | 两只 P630 加 MG4005E，整车控制禁用，可选只收诊断。 |
+| FDCAN3 | PD12 / PD13 | CAN3，原理图 P12，扩展座也有该总线 | 两只 J4310-2EC，整车禁用，两处引出共享同一总线。 |
 
 首次注册 CAN 设备时，BSP 以正常模式启动三路控制器。CAN1 只收构建没有应用发送帧，控制器仍会正常应答 CAN 帧。J4310 台架在独立镜像使用 CAN3 总线监视模式。 [达妙原理图](https://github.com/dmBots/DM-MC02/blob/master/drawings/2d/schematics/CtrBoard-H7_V1.0-240124.pdf) · [底盘初始化](../application/chassis/chassis.c) · [接口配置](../application/robot_def.h)
 
@@ -41,12 +42,12 @@ Cube 配置的三路 FDCAN 都使用经典 CAN 和 8 字节数据区。CAN 内�
 | UART7 | TX PE8，RX PE7 | 专用 TTL 口 P13 | 921600，8N1 | 无应用绑定，候选备用串口。有 UART IRQ，当前无 DMA。 |
 | UART8 | TX PE1，RX PE0 | 24 针用户扩展座，TX 17、RX 15 | 115200，8N1 | 无应用绑定，候选扩展串口。 |
 | UART9 | TX PD15，RX PD14 | 24 针用户扩展座，TX 9、RX 11 | 115200，8N1 | 扩展口，无应用绑定。 |
-| USART10 | TX PE3，RX PE2 | 专用 TTL 口 P15 | 921600，8N1 | 可选 VT03/VT13 操作者链路。解析器已做离线验证，实物串口抓帧待确认。 |
+| USART10 | TX PE3，RX PE2 | 专用 TTL 口 P15 | 默认 921600，8N1 | VT03/VT13 格式输入；波特率集中于 `MC02_OPERATOR_BAUD_RATE`。 |
 | USB OTG HS | DM PA11，DP PA12 | 原生 Type-C J1 | 内置 PHY，全速 USB，CDC | 默认 NUC 姿态遥测。`HS` 是控制器命名，实际配置为 `PCD_SPEED_FULL`。 |
 
 USART2/3 经过板上的 RS485 收发器。UART8/9 有 DMA 配置，当前 Cube 和 HAL 生成代码没有启用对应 UART IRQ。USB CDC 由默认任务初始化，姿态遥测固定走该接口。[`.ioc` 引脚与 NVIC](../Basic_Framework_MC02.ioc#L516) · [串口 DMA 接收](../bsp/usart/bsp_usart.c#L28) · [USB 初始化](../Core/Src/freertos.c#L155) · [遥测发送](../modules/master_machine/master_process.c)
 
-VTM 解析器只公开模式、暂停、WASD、Q/E 和摇杆是否归中。CRC 算法和线序按大疆官网随附 C 例程验证，低字节在前。例程使用反射算法，和 PDF 对 CRC 参数的文字描述有出入。未用实物抓帧验证前继续使用默认 DBUS。[大疆附带的 CRC 例程](https://rm-static.djicdn.com/tem/17348/Example_Code_for_Data_Frame_and_Validation.c) · [VTM 解析实现](../modules/remote/vtm_operator.c) · [离线测试](../tests/test_vtm_operator.c)
+VTM 解析器使用模式、暂停、WASD、Q/E 和摇杆是否归中。21 字节帧及 14 ms 发送周期按本地 VT03/VT13 手册核对。CRC 算法和线序按大疆官网随附 C 例程验证，低字节在前。例程使用反射算法，和 PDF 对 CRC 参数的文字描述有出入。透明无线模块必须支持所选波特率及足够低的链路时延，实际能力待模块型号和台架验证。临时电脑程序发送官方格式，正式选手端仍通过官方图传设备接入。[大疆附带的 CRC 例程](https://rm-static.djicdn.com/tem/17348/Example_Code_for_Data_Frame_and_Validation.c) · [VTM 解析实现](../modules/remote/vtm_operator.c) · [离线测试](../tests/test_vtm_operator.c)
 
 P4 和 P5 的编号为原理图连接器编号。原理图第 5 页显示，P4 经 U5 接 USART2，P5 经 U6 接 USART3。两路 DE 在 HAL 里均配置为高有效，表中波特率属于 MC02 当前生成值，连接设备的实际参数由对应资料确认。USART BSP 已注册设备可在 Ozone 查看 `error_count` 和重新接收前保存的 `last_error`。 [本地原理图](<../../dm-mc02/2D图纸/原理图/CtrBoard-H7_V1.0-240124.pdf>) · [HAL 串口配置](../Core/Src/usart.c#L270)
 

@@ -13,6 +13,8 @@ static TickType_t now;
 static uint32_t irq_mask;
 static unsigned submits;
 static const uint8_t *in_flight;
+static uint16_t in_flight_size;
+static uint8_t submit_status;
 
 TickType_t xTaskGetTickCount(void)
 {
@@ -36,8 +38,11 @@ void __set_PRIMASK(uint32_t mask)
 
 uint8_t CDC_Transmit_HS(uint8_t *buffer, uint16_t length)
 {
-    assert(irq_mask == 1u && cdc.TxState == 0u && length == 22u);
+    assert(irq_mask == 1u && cdc.TxState == 0u);
+    if (submit_status != USBD_OK)
+        return submit_status;
     in_flight = buffer;
+    in_flight_size = length;
     cdc.TxState = 1u;
     ++submits;
     return 0u;
@@ -51,6 +56,21 @@ int main(void)
         0x00, 0x00, 0x48, 0x41, 0x00, 0x00, 0xe8, 0xc0,
         0x00, 0x00, 0x40, 0x40, 0x37, 0x85
     };
+    SeaSkyFrame decoded;
+    assert(SeaSkyDecodeFrame(expected, sizeof(expected), &decoded));
+    assert(decoded.command == 0x02u && decoded.flags == 0x1e01u);
+    assert(decoded.data_size == 12u && decoded.data == expected + 8);
+    for (uint16_t size = 0; size < sizeof(expected); ++size)
+        assert(!SeaSkyDecodeFrame(expected, size, &decoded));
+
+    uint8_t corrupt[sizeof(expected)];
+    memcpy(corrupt, expected, sizeof(expected));
+    corrupt[3] ^= 1u;
+    assert(!SeaSkyDecodeFrame(corrupt, sizeof(corrupt), &decoded));
+    corrupt[3] ^= 1u;
+    corrupt[8] ^= 1u;
+    assert(!SeaSkyDecodeFrame(corrupt, sizeof(corrupt), &decoded));
+
     hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
     hUsbDeviceHS.pClassData = &cdc;
     // 一次发送检查消费一次样本，即使周期尚未到或传输繁忙。
@@ -63,7 +83,7 @@ int main(void)
     assert(submits == 0u);
     VisionSetAltitude(12.5f, -7.25f, 3.0f);
     VisionSend();
-    assert(submits == 1u && irq_mask == 0u);
+    assert(submits == 1u && irq_mask == 0u && in_flight_size == sizeof(expected));
     assert(memcmp(in_flight, expected, sizeof(expected)) == 0);
 
     VisionSetAltitude(13.5f, -7.25f, 3.0f);
@@ -108,6 +128,24 @@ int main(void)
     VisionSetAltitude(12.5f, -7.25f, 3.0f);
     VisionSend();
     assert(submits == 3u && memcmp(in_flight, expected, sizeof(expected)) == 0);
-    puts("SeaSky USB fixture, fresh-sample gating and reconnect passed");
+
+    const float data[] = {1.0f, -2.0f, 3.0f, 4.5f, 0.0f, -6.0f, 7.0f};
+    assert(!MasterMachineTrySendSeaSky(0x0135u, 0x2468u, data, 6u)); // busy
+    assert(memcmp(in_flight, expected, sizeof(expected)) == 0);
+    cdc.TxState = 0u;
+    assert(!MasterMachineTrySendSeaSky(0x0135u, 0x2468u, NULL, 1u));
+    assert(!MasterMachineTrySendSeaSky(0x0135u, 0x2468u, data, 7u));
+    submit_status = 1u;
+    assert(!MasterMachineTrySendSeaSky(0x0135u, 0x2468u, data, 6u));
+    submit_status = USBD_OK;
+    assert(MasterMachineTrySendSeaSky(0x0135u, 0x2468u, data, 6u));
+    assert(SeaSkyDecodeFrame(in_flight, in_flight_size, &decoded));
+    assert(decoded.command == 0x0135u && decoded.flags == 0x2468u && decoded.data_size == 24u);
+    assert(memcmp(decoded.data, data, decoded.data_size) == 0);
+    cdc.TxState = 0u;
+    assert(MasterMachineTrySendSeaSky(0u, 0x1357u, NULL, 0u));
+    assert(SeaSkyDecodeFrame(in_flight, in_flight_size, &decoded));
+    assert(decoded.command == 0u && decoded.flags == 0x1357u && decoded.data_size == 0u);
+    puts("SeaSky USB fixture, frame validation, bounded TX and reconnect passed");
     return 0;
 }

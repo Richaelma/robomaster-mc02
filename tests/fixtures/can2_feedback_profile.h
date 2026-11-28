@@ -1,0 +1,10 @@
+#ifndef MC02_TEST_CAN2_FEEDBACK_PROFILE_H
+#define MC02_TEST_CAN2_FEEDBACK_PROFILE_H
+
+// 仅用于编译检查只收路径的合成 ID，不能作为实车设备配置。
+#define MC02_CAN2_FEEDBACK_ONLY 1
+#define MC02_FRICTION_LEFT_ID 5
+#define MC02_FRICTION_RIGHT_ID 6
+#define MC02_MG_CAN_ID 3
+
+#endif

@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -31,6 +32,7 @@ CASES = (
         "modules/algorithm/controller.c", "-lm",
     )),
     ("chassis_drive_default", CHASSIS_DRIVE),
+    ("chassis_unconfigured", ("-DMC02_CHASSIS_PROFILE_CONFIRMED=1", *CHASSIS_DRIVE)),
     ("chassis_feedback_only", ("-DMC02_CHASSIS_FEEDBACK_ONLY=1", *CHASSIS_DRIVE)),
     ("chassis_drive_synthetic", (
         "-include", "tests/fixtures/omni_profile.h", *CHASSIS_DRIVE,
@@ -65,6 +67,10 @@ CASES = (
         "-Imodules/motor/DMmotor", "tests/dm_feedback_test.c",
         "modules/motor/DMmotor/dm_feedback.c", "-lm",
     )),
+    ("lk_mg_feedback", (
+        "-Itests/chassis_drive_stubs", "-Ibsp/can", "-Imodules/motor/LKmotor",
+        "tests/test_lk_feedback.c", "modules/motor/LKmotor/lk_feedback.c",
+    )),
 )
 
 
@@ -85,6 +91,11 @@ def main():
                 cwd=ROOT, check=True,
             )
             subprocess.run([str(executable)], cwd=ROOT, check=True)
+            if label == "vtm":
+                subprocess.run(
+                    [sys.executable, "tests/test_vtm_keyboard.py", str(executable)],
+                    cwd=ROOT, check=True,
+                )
         if options.spvision_root is not None:
             spvision = options.spvision_root.resolve()
             executable = Path(temporary) / ("spvision_seasky" + extension)

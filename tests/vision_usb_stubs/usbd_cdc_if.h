@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #define USBD_STATE_CONFIGURED 3u
+#define USBD_OK 0u
 
 typedef struct
 {

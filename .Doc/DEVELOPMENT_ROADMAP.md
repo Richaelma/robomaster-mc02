@@ -6,9 +6,13 @@
 
 1. 用既有 VS Code 和 ARM GCC 工作流构建默认镜像。该镜像保持电机配置为未确认，可先核对手操状态、裁判接收和姿态遥测。DAPLink 通过 OpenOCD 供 Ozone 附加，RTT 日志默认关闭。
 2. 对照实板确认 CAN 插座、P15、UART5、USART1、电源模块和 12 路滑环。记录板版、RC 型号、图传发射/接收端型号与固件版本。TTL 串口、倒相 DBUS、RS485 与 USB CDC 是独立接口。
-3. 在 `robot_def.h` 核对已录入的 CAD 轮位、滚动方向和名义轮径。实测带载有效轮径和总传动比。P630 用厂商工具读回模式、速率及编号，逐只记录反馈、方向、失联行为和实测上限。未确认时保持默认轮输出关闭。 [CAD 基准](../application/chassis/chassis.md)
+3. 在 `robot_def.h` 核对 CAD 轮位、滚动方向、名义轮径和已确认的 P19 齿比。实测带载有效轮径。P630 用 VESC Tool 配置 Custom User App / C620 兼容协议并读回模式、速率及编号，逐只记录反馈、方向、失联行为和实测上限。完成参数确认后才启用底盘。 [CAD 基准](../application/chassis/chassis.md)
 
 ARM GCC 加入 PATH 后运行 `mingw32-make -j8`，默认 ELF 在 `build/Basic_Framework_MC02.elf`，与 Ozone 工程路径一致。电脑回归使用 `python tests/run_offline_tests.py`。有本地 SPVision 源码时可加 `--spvision-root` 验证解包。
+
+`mingw32-make diagnostic`、`chassis-feedback`、`synthetic` 分别使用独立目录。实车参数确认后在 `robot_def.h` 打开底盘配置，以 `mingw32-make BUILD_DIR=build/chassis` 生成该实车镜像。`reference-check` 仅编译停用的旧应用和通用模块。
+
+临时键盘操作安装 `pyserial` 后运行 `python tools/vtm_keyboard.py --port COM6`，COM6 替换为电脑侧无线模块端口。点击窗口后用 C 回中停车、N 请求使能、WASD 平移、Q/E 旋转，Esc 或失去焦点时暂停。默认 921600 8N1，每 14 ms 一帧。改变无线模块串口速率时，同时修改两侧模块、`MC02_OPERATOR_BAUD_RATE` 与程序的 `--baud`。模块吞吐、缓存和断链行为需台架验收。
 
 ## 手动底盘
 

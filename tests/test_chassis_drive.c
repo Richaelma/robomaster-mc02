@@ -177,6 +177,7 @@ int HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *can, uint32_t fifo, FDCAN_RxHead
     return HAL_OK;
 }
 
+#if !MC02_CHASSIS_PROFILE_CONFIRMED || MC02_CHASSIS_MAX_CURRENT_COMMAND != 0
 static void Receive(unsigned index, uint32_t dlc, const uint8_t data[8])
 {
     assert(index < filter_count && irq_mask == 0 && !rx_ready);
@@ -204,8 +205,16 @@ static void ExpectOutput(int16_t v1, int16_t v2, int16_t v3, int16_t v4)
     assert(wheel_tx[0] == v1 && wheel_tx[1] == v2 && wheel_tx[2] == v3 && wheel_tx[3] == v4);
 }
 #endif
+#endif
 
-#if MC02_CHASSIS_PROFILE_CONFIRMED
+#if MC02_CHASSIS_PROFILE_CONFIRMED && MC02_CHASSIS_MAX_CURRENT_COMMAND == 0
+static void TestUnconfiguredProfile(void)
+{
+    // 误开确认开关时，未填写的实车参数仍必须阻止电机注册和发送。
+    DJIMotorControl();
+    assert(filter_count == 0 && sent == 0 && fifo_checks == 0);
+}
+#elif MC02_CHASSIS_PROFILE_CONFIRMED
 static const uint8_t healthy_frame[8] = {0};
 
 static void ReceiveHealthyWheels(unsigned first, unsigned last)
@@ -435,7 +444,10 @@ int main(void)
     ChassisInit();
     Request(true, false);
     assert(published == 1 && feedback.wheel_online_mask == 0 && feedback.wheel_fault_latched);
-#if MC02_CHASSIS_PROFILE_CONFIRMED
+#if MC02_CHASSIS_PROFILE_CONFIRMED && MC02_CHASSIS_MAX_CURRENT_COMMAND == 0
+    TestUnconfiguredProfile();
+    puts("Unconfigured chassis profile remained inhibited");
+#elif MC02_CHASSIS_PROFILE_CONFIRMED
     TestConfirmedProfile();
     puts("Synthetic chassis profile, CAN group and P630 fault interlocks passed");
 #elif MC02_CHASSIS_FEEDBACK_ONLY

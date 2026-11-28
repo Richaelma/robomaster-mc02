@@ -4,7 +4,9 @@
 
 `robot_def.h` 按 LF、RF、LB、RB 配置四个 `MC02_WHEEL_*_POSE`，每项为 `{x_mm, y_mm, drive_angle_deg}`。几何来自 `D:\RoboMaster\机械\CUGB-D-000-承载总装-Z.STEP`。取上下承载板中心及云台轴共同的水平位置为原点（STEP X = −29.422905 mm，Z = 0 mm），STEP +X 映射车体前向，STEP −Z 映射车体左向，STEP +Y 向上。实车前向、轮位与电调编号的映射在台架核对。
 
-对四组轮毂同轴圆柱、装配变换和两排滚子几何取中心，得到配置中的滚动角和轮心。使用 Open CASCADE 7.9.3.1 复核装配变换及轮轴。名义滚动半径为滚子轴线距轮心 67.0 mm 加滚子中部半径 9.5 mm。带载有效半径需实测。CAD 显示电机座与轮毂同轴，装配中无独立传动级和减速箱内部齿轮。总减速比待按实物确认，DJI 原装 M3508 P19 的参考减速比为 `3591/187`。 [M3508 手册](https://cdn-hz.robomaster.com/robomasters/public/document/RoboMaster%20M3508%20P19%20Brushless%20DC%20Gear%20Motor.pdf)
+对四组轮毂同轴圆柱、装配变换和两排滚子几何取中心，得到配置中的滚动角和轮心。使用 Open CASCADE 7.9.3.1 复核装配变换及轮轴。名义滚动半径为滚子轴线距轮心 67.0 mm 加滚子中部半径 9.5 mm。带载有效半径需实测。用户确认原装 M3508 P19、轮端直连，配置已填精确减速比 `3591/187`。 [M3508 手册](https://cdn-hz.robomaster.com/robomasters/public/document/RoboMaster%20M3508%20P19%20Brushless%20DC%20Gear%20Motor.pdf)
+
+复核左前轮相对对称轮位偏移 `(-1.971, +1.971) mm`，该偏移沿其滚动方向，与轮轴垂直，来自总装变换。保留实际轮位数据，四轮的转向投影力臂均约为 210.675 mm。
 
 设 `c/s` 为滚动方向的余弦和正弦，轮缘速度是 `c * vx + s * vy + (x * s - y * c) * wz`。系数在初始化时计算，配置必须支持三个独立运动方向。超过轴速上限时，四轮按同一比例缩放。
 

@@ -95,7 +95,50 @@ static uint32_t ReadInvalidEpoch(void)
     return sample.epoch;
 }
 
-int main(void)
+static void VerifyKeyboardFrames(const char *path)
+{
+    enum { KEYBOARD_FRAMES = 7 };
+    uint8_t frames[KEYBOARD_FRAMES][sizeof(center_c)];
+    FILE *file = fopen(path, "rb");
+    assert(file != NULL);
+    assert(fread(frames, sizeof(frames), 1u, file) == 1u);
+    assert(fgetc(file) == EOF);
+    fclose(file);
+
+    Receive(frames[0], sizeof(frames[0]));
+    VtmOperatorSample_s sample = ReadValidSample();
+    assert(sample.mode == VTM_OPERATOR_MODE_C && sample.paused && sample.motion_keys == 0u);
+
+    Receive(frames[1], sizeof(frames[1]));
+    sample = ReadValidSample();
+    assert(sample.mode == VTM_OPERATOR_MODE_C && !sample.paused && sample.sticks_neutral && sample.motion_keys == 0u);
+
+    Receive(frames[2], sizeof(frames[2]));
+    sample = ReadValidSample();
+    assert(sample.mode == VTM_OPERATOR_MODE_C && sample.motion_keys == VTM_OPERATOR_KEY_W);
+
+    Receive(frames[3], sizeof(frames[3]));
+    sample = ReadValidSample();
+    assert(sample.mode == VTM_OPERATOR_MODE_C && sample.motion_keys == 0u);
+
+    Receive(frames[4], sizeof(frames[4]));
+    sample = ReadValidSample();
+    assert(sample.mode == VTM_OPERATOR_MODE_N && !sample.paused && sample.sticks_neutral && sample.motion_keys == 0u);
+    uint32_t epoch = sample.epoch;
+
+    Receive(frames[5], sizeof(frames[5]));
+    sample = ReadValidSample();
+    assert(sample.mode == VTM_OPERATOR_MODE_N && sample.epoch == epoch);
+    assert(sample.motion_keys == (VTM_OPERATOR_KEY_W | VTM_OPERATOR_KEY_A | VTM_OPERATOR_KEY_Q | VTM_OPERATOR_KEY_E));
+
+    Receive(frames[6], sizeof(frames[6]));
+    sample = ReadValidSample();
+    assert(sample.mode == VTM_OPERATOR_MODE_C && sample.paused && sample.motion_keys == 0u);
+    assert(sample.epoch == epoch + 1u);
+    puts("PC-generated VTM frames passed the MC02 parser");
+}
+
+int main(int argc, char **argv)
 {
     UART_HandleTypeDef handle = {0};
     UART_HandleTypeDef other_handle = {0};
@@ -203,6 +246,21 @@ int main(void)
     assert(ReadInvalidEpoch() == epoch && irq_mask == 1u);
     irq_mask = 0u;
     assert(ReadInvalidEpoch() == epoch && irq_mask == 0u);
+
+    // A UART error between task reads invalidates the old sample, even if a valid frame follows.
+    Receive(normal_d, sizeof(normal_d));
+    ++uart.error_count;
+    Receive(normal_d, sizeof(normal_d));
+    assert(ReadValidSample().epoch == ++epoch);
+
+    Receive(normal_d, 3u);
+    ++uart.error_count;
+    assert(ReadInvalidEpoch() == ++epoch);
+    Receive(normal_d + 3u, sizeof(normal_d) - 3u);
+    assert(ReadInvalidEpoch() == epoch);
+
+    if (argc == 2)
+        VerifyKeyboardFrames(argv[1]);
     puts("VTM operator fixture tests passed");
     return 0;
 }

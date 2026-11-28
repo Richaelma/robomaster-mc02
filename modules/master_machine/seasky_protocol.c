@@ -13,7 +13,6 @@
 #include "seasky_protocol.h"
 #include "crc8.h"
 #include "crc16.h"
-#include "memory.h"
 
 /*获取CRC8校验码*/
 uint8_t Get_CRC8_Check(uint8_t *pchMessage,uint16_t dwLength)
@@ -21,7 +20,7 @@ uint8_t Get_CRC8_Check(uint8_t *pchMessage,uint16_t dwLength)
     return crc_8(pchMessage,dwLength);
 }
 /*检验CRC8数据段*/
-static uint8_t CRC8_Check_Sum(uint8_t *pchMessage, uint16_t dwLength)
+static uint8_t CRC8_Check_Sum(const uint8_t *pchMessage, uint16_t dwLength)
 {
     uint8_t ucExpected = 0;
     if ((pchMessage == 0) || (dwLength <= 2))
@@ -37,7 +36,7 @@ uint16_t Get_CRC16_Check(uint8_t *pchMessage,uint32_t dwLength)
 }
 
 /*检验CRC16数据段*/
-static uint16_t CRC16_Check_Sum(uint8_t *pchMessage, uint32_t dwLength)
+static uint16_t CRC16_Check_Sum(const uint8_t *pchMessage, uint32_t dwLength)
 {
     uint16_t wExpected = 0;
     if ((pchMessage == 0) || (dwLength <= 2))
@@ -49,7 +48,7 @@ static uint16_t CRC16_Check_Sum(uint8_t *pchMessage, uint32_t dwLength)
 }
 
 /*检验数据帧头*/
-static uint8_t protocol_heade_Check(protocol_rm_struct *pro, uint8_t *rx_buf)
+static uint8_t protocol_heade_Check(protocol_rm_struct *pro, const uint8_t *rx_buf)
 {
     if (rx_buf[0] == PROTOCOL_CMD_ID)
     {
@@ -71,15 +70,13 @@ static uint8_t protocol_heade_Check(protocol_rm_struct *pro, uint8_t *rx_buf)
 */
 void get_protocol_send_data(uint16_t send_id,        // 信号id
                             uint16_t flags_register, // 16位寄存器
-                            float *tx_data,          // 待发送的float数据
+                            const float *tx_data,    // 待发送的float数据
                             uint8_t float_length,    // float的数据长度
                             uint8_t *tx_buf,         // 待发送的数据帧
                             uint16_t *tx_buf_len)    // 待发送的数据帧长度
 {
-    static uint16_t crc16;
-    static uint16_t data_len;
-
-    data_len = float_length * 4 + 2;
+    _Static_assert(sizeof(float) == 4, "SeaSky uses float32");
+    const uint16_t data_len = float_length * 4u + 2u;
     /*帧头部分*/
     tx_buf[0] = PROTOCOL_CMD_ID;
     tx_buf[1] = data_len & 0xff;        // 低位在前
@@ -97,37 +94,31 @@ void get_protocol_send_data(uint16_t send_id,        // 信号id
     /*float数据段*/
     for (int i = 0; i < 4 * float_length; i++)
     {
-        tx_buf[i + 8] = ((uint8_t *)(&tx_data[i / 4]))[i % 4];
+        tx_buf[i + 8] = ((const uint8_t *)(&tx_data[i / 4]))[i % 4];
     }
 
     /*整包校验*/
-    crc16 = crc_16(&tx_buf[0], data_len + 6);
+    const uint16_t crc16 = crc_16(&tx_buf[0], data_len + 6);
     tx_buf[data_len + 6] = crc16 & 0xff;
     tx_buf[data_len + 7] = (crc16 >> 8) & 0xff;
 
     *tx_buf_len = data_len + 8;
 }
-/*
-    此函数用于处理接收数据，
-    返回数据内容的id
-*/
-uint16_t get_protocol_info(uint8_t *rx_buf,          // 接收到的原始数据
-                           uint16_t *flags_register, // 接收数据的16位寄存器地址
-                           uint8_t *rx_data)         // 接收的float数据存储地址
+bool SeaSkyDecodeFrame(const uint8_t *buffer, uint16_t size, SeaSkyFrame *frame)
 {
-    // 放在静态区,避免反复申请栈上空间
-    static protocol_rm_struct pro;
-    static uint16_t date_length;
+    protocol_rm_struct protocol;
+    if (buffer == NULL || frame == NULL || size < SEASKY_MIN_FRAME_SIZE ||
+        !protocol_heade_Check(&protocol, buffer))
+        return false;
 
-    if (protocol_heade_Check(&pro, rx_buf))
-    {
-        date_length = OFFSET_BYTE + pro.header.data_length;
-        if (CRC16_Check_Sum(&rx_buf[0], date_length))
-        {
-            *flags_register = (rx_buf[7] << 8) | rx_buf[6];
-            memcpy(rx_data, rx_buf + 8, pro.header.data_length - 2);
-            return pro.cmd_id;
-        }
-    }
-    return 0;
+    const uint16_t float_bytes = size - SEASKY_MIN_FRAME_SIZE;
+    if (protocol.header.data_length != size - OFFSET_BYTE || float_bytes % 4u != 0u ||
+        !CRC16_Check_Sum(buffer, size))
+        return false;
+
+    frame->command = protocol.cmd_id;
+    frame->flags = (buffer[7] << 8) | buffer[6];
+    frame->data = buffer + 8;
+    frame->data_size = float_bytes;
+    return true;
 }

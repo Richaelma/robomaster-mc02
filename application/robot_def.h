@@ -13,13 +13,35 @@
 
 #include <stdint.h>
 
-// 板载接口归属。CAN2、CAN3 和 RS485 的执行器未在整车应用中注册。
+// 已确认的单 MC02 资源。非底盘设备仅允许独立反馈诊断。
 #define MC02_CHASSIS_CAN_HANDLE (&hcan1) // CAN1：四轮 M3508 + P630
+#define MC02_FRICTION_CAN_HANDLE (&hcan2) // CAN2：两个无减速箱 M3508 + P630
+#define MC02_MG_CAN_HANDLE (&hcan2) // CAN2：MG4005E-i10 V3 CAN 版
+#define MC02_GIMBAL_CAN_HANDLE (&hcan3) // CAN3：Yaw / Pitch，J4310-2EC
 #define MC02_REFEREE_UART (&huart1)
 #define MC02_VTM_UART (&huart10)
 #define MC02_DBUS_UART (&huart5)
-// CAN2：两组 M3508 + P630；CAN3：两只 J4310；RS485：MG 系列，具体端口和协议待实物确认。
-// USB CDC：NUC 姿态遥测；SPI：板载 BMI088；SWD：调试。
+// RS485 两路均为通用备用，当前不绑定电机。
+// USB CDC：NUC；SPI：板载 BMI088；SWD：DAPLink / Ozone。
+
+// 非底盘执行器仅允许独立反馈观察，整车不注册任何控制实例。
+// TODO(实物)：读取两只 P630 的 ID（1..8）与 MG CAN ID（1..32），再打开只收构建。
+#ifndef MC02_CAN2_FEEDBACK_ONLY
+#define MC02_CAN2_FEEDBACK_ONLY 0
+#endif
+#ifndef MC02_FRICTION_LEFT_ID
+#define MC02_FRICTION_LEFT_ID 0
+#define MC02_FRICTION_RIGHT_ID 0
+#define MC02_MG_CAN_ID 0
+#endif
+#if MC02_CAN2_FEEDBACK_ONLY && \
+    (MC02_FRICTION_LEFT_ID < 1 || MC02_FRICTION_LEFT_ID > 8 || \
+     MC02_FRICTION_RIGHT_ID < 1 || MC02_FRICTION_RIGHT_ID > 8 || \
+     MC02_FRICTION_LEFT_ID == MC02_FRICTION_RIGHT_ID || MC02_MG_CAN_ID < 1 || MC02_MG_CAN_ID > 32)
+#error "Configure the actual CAN2 P630 and MG IDs before enabling feedback capture"
+#endif
+// Yaw / Pitch 均为 J4310-2EC，设备 ID、Master ID 和量程待原厂上位机读回。
+// 独立监听沿用 bench/j4310，台架不发送控制指令。
 
 // CUGB-D-000-承载总装-Z.STEP：以云台轴在底盘平面的投影为原点。
 // 车体前向取 CAD +X，左向取 CAD -Z。轮位为 {x_mm, y_mm, 逆时针滚动角度（度）}。
@@ -34,9 +56,33 @@
 #define MC02_WHEEL_RADIUS_MM 76.500f // CAD 滚子名义外半径，带载有效半径待实测
 #endif
 
-// TODO(台架)：MC02_WHEEL_GEAR_RATIO 为电机转子到轮的总减速比，确认减速箱及轮端传动后填写。
+// 原厂 M3508 P19，用户确认轮端直连，无额外传动。合成测试单独覆盖齿比。
+#ifndef MC02_WHEEL_GEAR_RATIO
+#define MC02_WHEEL_GEAR_RATIO (3591.0f / 187.0f)
+#endif
+
 // TODO(台架)：轮位到电调 ID 的映射、电机方向 ±1、速度环 Kp、转子转速 RPM 上限、
 // CAN 电流指令硬上限、手操线速度 mm/s 和角速度 rad/s 上限。
+// 下列零值表示尚未配置，确认前保持 MC02_CHASSIS_PROFILE_CONFIRMED=0。
+#ifndef MC02_WHEEL_LF_ID
+#define MC02_WHEEL_LF_ID 0
+#define MC02_WHEEL_RF_ID 0
+#define MC02_WHEEL_LB_ID 0
+#define MC02_WHEEL_RB_ID 0
+#endif
+#ifndef MC02_WHEEL_LF_DIRECTION
+#define MC02_WHEEL_LF_DIRECTION 0
+#define MC02_WHEEL_RF_DIRECTION 0
+#define MC02_WHEEL_LB_DIRECTION 0
+#define MC02_WHEEL_RB_DIRECTION 0
+#endif
+#ifndef MC02_CHASSIS_MAX_MOTOR_RPM
+#define MC02_CHASSIS_MAX_MOTOR_RPM 0.0f
+#define MC02_CHASSIS_MAX_CURRENT_COMMAND 0
+#define MC02_CHASSIS_SPEED_KP 0.0f
+#define MC02_OPERATOR_MAX_LINEAR_MM_S 0.0f
+#define MC02_OPERATOR_MAX_YAW_RAD_S 0.0f
+#endif
 // 速度环输入为转子 deg/s，输出与积分限幅均为 CAN 电流指令原始计数。
 // Ki、Kd 和积分限幅先置零，单轮台架实测后再配置。
 #ifndef MC02_CHASSIS_SPEED_KI
@@ -61,22 +107,12 @@
 #error "Select either drive or receive-only chassis mode"
 #endif
 #define MC02_CHASSIS_ALL_WHEELS_MASK 0x0fu
-#if MC02_CHASSIS_PROFILE_CONFIRMED && \
-    !(defined(MC02_WHEEL_LF_POSE) && defined(MC02_WHEEL_RF_POSE) && \
-      defined(MC02_WHEEL_LB_POSE) && defined(MC02_WHEEL_RB_POSE) && \
-      defined(MC02_WHEEL_RADIUS_MM) && defined(MC02_WHEEL_GEAR_RATIO) && \
-      defined(MC02_WHEEL_LF_ID) && defined(MC02_WHEEL_RF_ID) && \
-      defined(MC02_WHEEL_LB_ID) && defined(MC02_WHEEL_RB_ID) && \
-      defined(MC02_WHEEL_LF_DIRECTION) && defined(MC02_WHEEL_RF_DIRECTION) && \
-      defined(MC02_WHEEL_LB_DIRECTION) && defined(MC02_WHEEL_RB_DIRECTION) && \
-      defined(MC02_CHASSIS_MAX_MOTOR_RPM) && defined(MC02_CHASSIS_MAX_CURRENT_COMMAND) && \
-      defined(MC02_CHASSIS_SPEED_KP) && defined(MC02_OPERATOR_MAX_LINEAR_MM_S) && \
-      defined(MC02_OPERATOR_MAX_YAW_RAD_S))
-#error "A confirmed MC02 chassis profile requires the measured wheel geometry, IDs, signs, and verified limits"
-#endif
 
 #ifndef MC02_OPERATOR_USE_VTM
-#define MC02_OPERATOR_USE_VTM 0 // 默认 UART5 DBUS，图传手操台架使用 USART10
+#define MC02_OPERATOR_USE_VTM 1 // USART10 官方 VTM 帧；置 0 选择 UART5 的大疆 DBUS
+#endif
+#ifndef MC02_OPERATOR_BAUD_RATE
+#define MC02_OPERATOR_BAUD_RATE 921600u // 官方参数，透明无线模块须同时支持并配置此参数
 #endif
 #define MC02_INS_TASK_DELAY_MS 1u
 #define MC02_MOTOR_TASK_DELAY_MS 1u

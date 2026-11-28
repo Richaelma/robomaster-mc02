@@ -23,6 +23,32 @@ extern USBD_HandleTypeDef hUsbDeviceHS;
 static float attitude[3];
 static bool attitude_pending;
 
+bool MasterMachineTrySendSeaSky(uint16_t command, uint16_t flags,
+                               const float *data, uint8_t count)
+{
+    if (count > (VISION_SEND_SIZE - SEASKY_MIN_FRAME_SIZE) / sizeof(float) ||
+        (count != 0u && data == NULL))
+        return false;
+
+    uint8_t packet[VISION_SEND_SIZE];
+    uint16_t tx_len;
+    get_protocol_send_data(command, flags, data, count, packet, &tx_len);
+
+    // USB 中断可能结束传输或断开设备。检查状态、复制和提交必须连续完成。
+    static uint8_t send_buff[VISION_SEND_SIZE];
+    const uint32_t interrupt_mask = __get_PRIMASK();
+    __disable_irq();
+    const USBD_CDC_HandleTypeDef *cdc = hUsbDeviceHS.pClassData;
+    bool sent = false;
+    if (hUsbDeviceHS.dev_state == USBD_STATE_CONFIGURED && cdc != NULL && cdc->TxState == 0U)
+    {
+        memcpy(send_buff, packet, tx_len);
+        sent = CDC_Transmit_HS(send_buff, tx_len) == USBD_OK;
+    }
+    __set_PRIMASK(interrupt_mask);
+    return sent;
+}
+
 void VisionSetAltitude(float yaw, float pitch, float roll)
 {
     attitude_pending = isfinite(yaw) && isfinite(pitch) && isfinite(roll);
@@ -47,20 +73,6 @@ void VisionSend(void)
         return;
     previous_tx = now;
 
-    uint8_t packet[VISION_SEND_SIZE];
-    uint16_t tx_len;
     const uint16_t flags = (30U << 8) | 1U;
-    get_protocol_send_data(0x02, flags, attitude, 3, packet, &tx_len);
-
-    // USB 中断可能结束传输或断开设备。检查状态、复制和提交必须连续完成。
-    static uint8_t send_buff[VISION_SEND_SIZE];
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
-    const USBD_CDC_HandleTypeDef *cdc = hUsbDeviceHS.pClassData;
-    if (hUsbDeviceHS.dev_state == USBD_STATE_CONFIGURED && cdc != NULL && cdc->TxState == 0U)
-    {
-        memcpy(send_buff, packet, tx_len);
-        CDC_Transmit_HS(send_buff, tx_len);
-    }
-    __set_PRIMASK(interrupt_mask);
+    MasterMachineTrySendSeaSky(0x02, flags, attitude, 3u);
 }

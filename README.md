@@ -4,6 +4,8 @@
 
 当前分支是 MC02 单板工程。整车任务入口在 `application/robot.c`，实车参数集中在 `application/robot_def.h`。
 
+硬件配置为 CAN1 四轮 P19 M3508 / P630、CAN2 两只无减速箱 M3508 / P630 加 MG4005E-i10 V3 CAN、CAN3 两只 J4310-2EC。人工输入默认 USART10 的官方 VTM 帧格式，NUC 走 USB CDC。云台、发射与旧裁判 UI 源码保留为停用参考，当前控制范围为人工底盘。
+
 - [当前架构](.Doc/SYSTEM_ARCHITECTURE.md) 包含默认固件、可观测状态、电脑回归和独立镜像的实际范围。
 - [底盘联调步骤](.Doc/DEVELOPMENT_ROADMAP.md) 包含参数确认、方向检查和停车验收。
 - [VS Code 与 Ozone](.Doc/VSCode%2BOzone使用方法.md) 包含 DAPLink 附加和 ELF 配置。

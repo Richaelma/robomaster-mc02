@@ -19,6 +19,7 @@ static uint8_t frame[VTM_FRAME_SIZE];
 static uint8_t frame_length;
 static uint32_t last_rx_ms;
 static uint32_t last_valid_ms;
+static uint32_t last_uart_error_count;
 static VtmOperatorSample_s latest;
 static bool sample_valid;
 
@@ -29,8 +30,16 @@ static void InvalidateSample(void)
     sample_valid = false;
 }
 
-static void ExpireSample(uint32_t now)
+static void CheckLink(uint32_t now)
 {
+    // 串口错误可发生在两个合法帧之间，也必须撤销此前的使能。
+    const uint32_t error_count = operator_usart == NULL ? 0u : operator_usart->error_count;
+    if (error_count != last_uart_error_count)
+    {
+        last_uart_error_count = error_count;
+        InvalidateSample();
+        frame_length = 0u;
+    }
     if (sample_valid && (uint32_t)(now - last_valid_ms) >= MC02_OPERATOR_TIMEOUT_MS)
         InvalidateSample();
     if (frame_length != 0u && (uint32_t)(now - last_rx_ms) >= MC02_OPERATOR_TIMEOUT_MS)
@@ -126,7 +135,7 @@ static void ReceiveOperatorData(void)
         return;
 
     uint32_t now = HAL_GetTick();
-    ExpireSample(now);
+    CheckLink(now);
     last_rx_ms = now;
     uint16_t size = operator_usart->recv_size;
     if (size == 0u || size > VTM_RX_BUFFER_SIZE)
@@ -163,7 +172,7 @@ bool VtmOperatorRead(VtmOperatorSample_s *sample)
 
     uint32_t irq_mask = __get_PRIMASK();
     __disable_irq();
-    ExpireSample(HAL_GetTick());
+    CheckLink(HAL_GetTick());
     bool available = sample_valid;
     *sample = available ? latest : (VtmOperatorSample_s){.epoch = latest.epoch};
     __set_PRIMASK(irq_mask);

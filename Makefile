@@ -14,6 +14,7 @@
 # target
 ######################################
 TARGET = Basic_Framework_MC02
+.DEFAULT_GOAL := all
 
 
 ######################################
@@ -124,6 +125,7 @@ modules/imu/ins_task.c \
 modules/master_machine/master_process.c \
 modules/master_machine/seasky_protocol.c \
 modules/motor/DJImotor/dji_motor.c \
+modules/motor/LKmotor/lk_feedback.c \
 modules/motor/motor_task.c \
 modules/oled/oled.c \
 modules/referee/crc_ref.c \
@@ -139,6 +141,20 @@ application/chassis/omni_kinematics.c \
 application/cmd/robot_cmd.c \
 application/robot.c \
 Core/Src/i2c.c
+
+# 保留的跃鹿通用驱动及旧应用参考，不加入当前固件入口。
+REFERENCE_SOURCES = \
+application/gimbal/gimbal.c \
+application/shoot/shoot.c \
+modules/referee/referee_UI.c \
+modules/referee/referee_task.c \
+modules/motor/DMmotor/dmmotor.c \
+modules/motor/HTmotor/HT04.c \
+modules/motor/LKmotor/LK9025.c \
+modules/motor/step_motor/step_motor.c \
+modules/motor/servo_motor/servo_motor.c \
+modules/can_comm/can_comm.c \
+modules/super_cap/super_cap.c
 
 # ASM sources
 ASM_SOURCES =  \
@@ -227,6 +243,8 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Device/ST/STM32H7xx/Include \
 -IDrivers/CMSIS/Include \
 -Iapplication/chassis \
+-Iapplication/gimbal \
+-Iapplication/shoot \
 -Iapplication/cmd \
 -Iapplication \
 -Ibsp/dwt \
@@ -245,6 +263,12 @@ C_INCLUDES =  \
 -Imodules/master_machine \
 -Imodules/motor/DJImotor \
 -Imodules/motor/DMmotor \
+-Imodules/motor/HTmotor \
+-Imodules/motor/LKmotor \
+-Imodules/motor/step_motor \
+-Imodules/motor/servo_motor \
+-Imodules/can_comm \
+-Imodules/super_cap \
 -Imodules/motor \
 -Imodules/oled \
 -Imodules/referee \
@@ -268,6 +292,24 @@ CFLAGS += $(MCU) $(C_DEFS) $(EXTRA_DEFS) $(C_INCLUDES) $(OPT) -Wall -fdata-secti
 ifeq ($(DEBUG), 1)
 CFLAGS += -g -gdwarf-2
 endif
+
+.PHONY: diagnostic chassis-feedback synthetic offline-tests reference-check reference-objects
+diagnostic:
+	$(MAKE) BUILD_DIR=build/diagnostic EXTRA_DEFS="-DMC02_CHASSIS_PROFILE_CONFIRMED=0 -DMC02_CHASSIS_FEEDBACK_ONLY=0" all
+
+chassis-feedback:
+	$(MAKE) BUILD_DIR=build/chassis-feedback EXTRA_DEFS="-DMC02_CHASSIS_PROFILE_CONFIRMED=0 -DMC02_CHASSIS_FEEDBACK_ONLY=1" all
+
+synthetic:
+	$(MAKE) BUILD_DIR=build/synthetic EXTRA_DEFS="-include tests/fixtures/omni_profile.h" all
+
+offline-tests:
+	python tests/run_offline_tests.py
+
+reference-check:
+	$(MAKE) BUILD_DIR=build/reference-check reference-objects
+
+reference-objects: $(addprefix $(BUILD_DIR)/,$(notdir $(REFERENCE_SOURCES:.c=.o)))
 
 
 # Generate dependency information
@@ -303,7 +345,7 @@ endif
 #######################################
 # list of objects
 OBJECTS = $(addprefix $(BUILD_DIR)/,$(notdir $(C_SOURCES:.c=.o)))
-vpath %.c $(sort $(dir $(C_SOURCES)))
+vpath %.c $(sort $(dir $(C_SOURCES) $(REFERENCE_SOURCES)))
 # list of ASM program objects
 OBJECTS += $(addprefix $(BUILD_DIR)/,$(notdir $(ASM_SOURCES:.s=.o)))
 vpath %.s $(sort $(dir $(ASM_SOURCES)))

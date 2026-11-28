@@ -5,6 +5,10 @@
 
 #define VISION_SEND_SIZE 36u
 
+// USB CDC 无阻塞发送。发送槽忙或参数超限时返回 false。
+bool MasterMachineTrySendSeaSky(uint16_t command, uint16_t flags,
+                               const float *data, uint8_t count);
+
 // INS 欧拉角，单位为度；样本仅供下一次 VisionSend 使用。
 void VisionSetAltitude(float yaw, float pitch, float roll);
 void VisionSend(void);
