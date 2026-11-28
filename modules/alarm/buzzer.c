@@ -2,6 +2,7 @@
 #include "buzzer.h"
 #include "bsp_dwt.h"
 #include "string.h"
+#include <stdlib.h>
 
 static PWMInstance *buzzer;
 // static uint8_t idx;
@@ -24,7 +25,7 @@ void BuzzerInit()
 
 BuzzzerInstance *BuzzerRegister(Buzzer_config_s *config)
 {
-    if (config->alarm_level > BUZZER_DEVICE_CNT) // 超过最大实例数,考虑增加或查看是否有内存泄漏
+    if ((unsigned)config->alarm_level >= BUZZER_DEVICE_CNT) // 报警等级用于索引槽位
         while (1)
             ;
     BuzzzerInstance *buzzer_temp = (BuzzzerInstance *)malloc(sizeof(BuzzzerInstance));
@@ -50,7 +51,7 @@ void BuzzerTask()
     for (size_t i = 0; i < BUZZER_DEVICE_CNT; ++i)
     {
         buzz = buzzer_list[i];
-        if (buzz->alarm_level > ALARM_LEVEL_LOW)
+        if (buzz == NULL || buzz->alarm_level > ALARM_LEVEL_LOW)
         {
             continue;
         }

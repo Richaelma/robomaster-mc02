@@ -11,10 +11,10 @@
 #endif
 
 _Static_assert((uint32_t)MC02_J4310_BENCH_MASTER_ID <= 0x7FFU, "Expected an 11-bit Master ID");
-_Static_assert((uint32_t)MC02_J4310_BENCH_NODE_ID <= 0xFU, "Expected a four-bit node ID");
+_Static_assert((uint32_t)MC02_J4310_BENCH_NODE_ID <= 0x7FFU, "Expected an 11-bit device CAN ID");
 _Static_assert(HSE_VALUE == 24000000U, "Bench CAN timing is based on the MC02 24 MHz HSE");
 
-enum { FEEDBACK_TIMEOUT_MS = 100U };
+enum { FEEDBACK_TIMEOUT_MS = 100U, CAN_STATUS_PERIOD_MS = 100U };
 
 typedef enum
 {
@@ -32,6 +32,8 @@ typedef struct
     uint32_t rejected_frames;
     uint32_t fifo_loss_events;
     uint32_t hal_receive_errors;
+    FDCAN_ProtocolStatusTypeDef can_status;
+    FDCAN_ErrorCountersTypeDef can_errors;
     uint32_t last_feedback_ms;
     uint8_t feedback_recent;
     uint8_t last_matching_data[DM_FEEDBACK_LENGTH];
@@ -43,7 +45,7 @@ volatile J4310BenchDiagnostics J4310_Bench;
 
 static const DmFeedbackConfig feedback_config = {
     .master_id = MC02_J4310_BENCH_MASTER_ID,
-    .node_id = MC02_J4310_BENCH_NODE_ID,
+    .device_can_id = MC02_J4310_BENCH_NODE_ID,
 #ifdef MC02_J4310_BENCH_PMAX
     .position_limit_rad = MC02_J4310_BENCH_PMAX,
     .velocity_limit_rad_s = MC02_J4310_BENCH_VMAX,
@@ -184,6 +186,7 @@ int main(void)
     while (J4310_Bench.state != J4310_BENCH_MONITORING)
         __WFI();
 
+    uint32_t last_can_status_ms = HAL_GetTick();
     for (;;)
     {
         if (__HAL_FDCAN_GET_FLAG(&can3, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST))
@@ -193,7 +196,18 @@ int main(void)
         }
         if (HAL_FDCAN_GetRxFifoFillLevel(&can3, FDCAN_RX_FIFO0) != 0U)
             ReadFeedback();
-        if (J4310_Bench.feedback_recent && HAL_GetTick() - J4310_Bench.last_feedback_ms >= FEEDBACK_TIMEOUT_MS)
+        const uint32_t now_ms = HAL_GetTick();
+        if (J4310_Bench.feedback_recent && now_ms - J4310_Bench.last_feedback_ms >= FEEDBACK_TIMEOUT_MS)
             J4310_Bench.feedback_recent = 0U;
+        if (now_ms - last_can_status_ms >= CAN_STATUS_PERIOD_MS)
+        {
+            FDCAN_ProtocolStatusTypeDef status;
+            FDCAN_ErrorCountersTypeDef errors;
+            HAL_FDCAN_GetProtocolStatus(&can3, &status);
+            HAL_FDCAN_GetErrorCounters(&can3, &errors);
+            last_can_status_ms = now_ms;
+            J4310_Bench.can_status = status;
+            J4310_Bench.can_errors = errors;
+        }
     }
 }

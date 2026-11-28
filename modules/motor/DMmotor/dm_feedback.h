@@ -10,7 +10,7 @@ enum { DM_FEEDBACK_LENGTH = 8 };
 typedef struct
 {
     uint16_t master_id;
-    uint8_t node_id;
+    uint16_t device_can_id;
     float position_limit_rad;
     float velocity_limit_rad_s;
     float torque_limit_nm;
@@ -18,7 +18,7 @@ typedef struct
 
 typedef struct
 {
-    uint8_t node_id;
+    uint8_t node_id; // 反馈首字节中的设备 ID 低 4 位
     uint8_t status;
     uint16_t position_raw;
     uint16_t velocity_raw;

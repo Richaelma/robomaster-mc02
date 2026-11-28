@@ -33,6 +33,8 @@ typedef struct
     uint8_t recv_buff[USART_RXBUFF_LIMIT]; // 预先定义的最大buff大小,如果太小请修改USART_RXBUFF_LIMIT
     uint8_t recv_buff_size;                // 模块接收一包数据的大小
     uint16_t recv_size;                    // 最近一次接收回调的实际字节数，重启接收时清零
+    volatile uint32_t error_count;         // HAL 错误回调累计次数
+    volatile uint32_t last_error;          // 重启接收前保存的 HAL_UART_ERROR_* 标志
     UART_HandleTypeDef *usart_handle;      // 实例对应的usart_handle
     usart_module_callback module_callback; // 解析收到的数据的回调函数
 } USARTInstance;

@@ -151,7 +151,10 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     {
         if (huart == usart_instance[i]->usart_handle)
         {
-            USARTServiceInit(usart_instance[i]);
+            USARTInstance *instance = usart_instance[i];
+            instance->last_error = huart->ErrorCode;
+            ++instance->error_count;
+            USARTServiceInit(instance);
             LOGWARNING("[bsp_usart] USART error callback triggered, instance idx [%d]", i);
             return;
         }

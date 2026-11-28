@@ -17,20 +17,15 @@
 #include <math.h>
 #include <stddef.h>
 
-#ifdef CHASSIS_BOARD
-#include "can_comm.h"
-#include "ins_task.h"
-
-static CANCommInstance *chassis_can_comm;
-attitude_t *Chassis_IMU_data;
-#endif
-
-#ifdef ONE_BOARD
 static Publisher_t *chassis_pub;
 static Subscriber_t *chassis_sub;
 static Chassis_Upload_Data_s chassis_feedback_data = {.wheel_fault_latched = 1U};
-#elif defined(CHASSIS_BOARD)
-static Chassis_Upload_Data_s chassis_feedback_data;
+
+#if MC02_CHASSIS_FEEDBACK_ONLY
+enum { P630_FEEDBACK_ID_COUNT = 8 };
+// Ozone 按电调编号查看反馈。编号和轮位的对应关系仍需在台架上确认。
+DJIMotorInstance *mc02_p630_feedback_by_id[P630_FEEDBACK_ID_COUNT];
+volatile uint8_t mc02_p630_healthy_ids;
 #endif
 
 #if MC02_CHASSIS_PROFILE_CONFIRMED
@@ -169,41 +164,40 @@ void ChassisInit(void)
 {
 #if MC02_CHASSIS_PROFILE_CONFIRMED
     wheels_configured = InitWheels();
+#elif MC02_CHASSIS_FEEDBACK_ONLY
+    for (uint32_t id = 1; id <= P630_FEEDBACK_ID_COUNT; ++id)
+    {
+        const CAN_Init_Config_s config = {
+            .can_handle = MC02_CHASSIS_CAN_HANDLE,
+            .rx_id = 0x200U + id,
+            .tx_id = id, // BSP 用奇偶编号分配接收 FIFO。此实例不发送。
+        };
+        mc02_p630_feedback_by_id[id - 1U] = DJIMotorInitP630Feedback(config, MC02_CHASSIS_FEEDBACK_TIMEOUT_MS);
+    }
 #endif
 
-#ifdef CHASSIS_BOARD
-    Chassis_IMU_data = INS_Init();
-    CANComm_Init_Config_s comm_conf = {
-        .can_config = {
-            .can_handle = &hcan2,
-            .tx_id = 0x311,
-            .rx_id = 0x312,
-        },
-        .recv_data_len = sizeof(Chassis_Ctrl_Cmd_s),
-        .send_data_len = sizeof(Chassis_Upload_Data_s),
-    };
-    chassis_can_comm = CANCommInit(&comm_conf);
-#endif
-
-#ifdef ONE_BOARD
     chassis_sub = SubRegister("chassis_cmd", sizeof(Chassis_Ctrl_Cmd_s));
     chassis_pub = PubRegister("chassis_feed", sizeof(Chassis_Upload_Data_s));
-#endif
 }
 
 void ChassisTask(void)
 {
-#ifdef ONE_BOARD
     Chassis_Ctrl_Cmd_s command = {0};
     const bool received = SubGetMessage(chassis_sub, &command) != 0;
 #if MC02_CHASSIS_PROFILE_CONFIRMED
     UpdateWheelDrive(&command, received);
+#elif MC02_CHASSIS_FEEDBACK_ONLY
+    (void)received;
+    uint8_t healthy_ids = 0;
+    for (size_t index = 0; index < P630_FEEDBACK_ID_COUNT; ++index)
+    {
+        const DJIMotorInstance *motor = mc02_p630_feedback_by_id[index];
+        if (motor != NULL && DJIMotorFeedbackOnline(motor))
+            healthy_ids |= 1U << index;
+    }
+    mc02_p630_healthy_ids = healthy_ids;
 #else
     (void)received;
 #endif
     PubPushMessage(chassis_pub, &chassis_feedback_data);
-#elif defined(CHASSIS_BOARD)
-    (void)CANCommGet(chassis_can_comm);
-    CANCommSend(chassis_can_comm, (uint8_t *)&chassis_feedback_data);
-#endif
 }

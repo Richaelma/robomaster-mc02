@@ -11,12 +11,13 @@ DmFeedbackResult DmFeedbackDecode(const DmFeedbackConfig *config, uint32_t stand
                                   const uint8_t *data, size_t size, DmFeedback *sample)
 {
     if (!config || !sample || !data || size != DM_FEEDBACK_LENGTH ||
-        config->master_id > 0x7FFU || standard_id != config->master_id || config->node_id > 0xFU ||
-        (data[0] & 0xFU) != config->node_id)
+        config->master_id > 0x7FFU || standard_id != config->master_id || config->device_can_id > 0x7FFU ||
+        (data[0] & 0xFU) != (config->device_can_id & 0xFU))
         return DM_FEEDBACK_REJECTED;
 
-    // 寄存器应答共用 Master ID，部分状态帧也可能出现这些字节。
-    if (data[0] == config->node_id && data[1] == 0U &&
+    // 寄存器应答共用 Master ID，使用完整设备 ID，部分状态帧也可能出现这些字节。
+    const uint16_t reply_device_id = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
+    if (reply_device_id == config->device_can_id &&
         (data[2] == 0x33U || data[2] == 0x55U || data[2] == 0xAAU))
         return DM_FEEDBACK_AMBIGUOUS;
 

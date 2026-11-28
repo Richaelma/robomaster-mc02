@@ -10,11 +10,9 @@
 #include "robot_def.h"
 #include "ins_task.h"
 #include "motor_task.h"
-#include "referee_task.h"
 #include "rm_referee.h"
 #include "master_process.h"
 #include "daemon.h"
-#include "HT04.h"
 #include "buzzer.h"
 
 #include "bsp_log.h"
@@ -23,9 +21,6 @@ osThreadId insTaskHandle;
 osThreadId robotTaskHandle;
 osThreadId motorTaskHandle;
 osThreadId daemonTaskHandle;
-#ifndef ONE_BOARD
-osThreadId uiTaskHandle;
-#else
 volatile RefereeDiagnostics mc02_referee_diagnostics;
 #if MC02_DEBUG_RTT
 volatile UBaseType_t mc02_ins_stack_margin_words;
@@ -33,21 +28,17 @@ volatile UBaseType_t mc02_motor_stack_margin_words;
 volatile UBaseType_t mc02_robot_stack_margin_words;
 volatile UBaseType_t mc02_daemon_stack_margin_words;
 #endif
-#endif
 
 void StartINSTASK(void const *argument);
 void StartMOTORTASK(void const *argument);
 void StartDAEMONTASK(void const *argument);
 void StartROBOTTASK(void const *argument);
-#ifndef ONE_BOARD
-void StartUITASK(void const *argument);
-#endif
 
 /**
  * @brief 初始化机器人任务,所有持续运行的任务都在这里初始化
  *
  */
-void OSTaskInit()
+void OSTaskInit(void)
 {
     osThreadDef(instask, StartINSTASK, osPriorityAboveNormal, 0, 1024);
     insTaskHandle = osThreadCreate(osThread(instask), NULL); // 由于是阻塞读取传感器,为姿态解算设置较高优先级,确保以1khz的频率执行
@@ -62,12 +53,6 @@ void OSTaskInit()
     osThreadDef(robottask, StartROBOTTASK, osPriorityNormal, 0, 1024);
     robotTaskHandle = osThreadCreate(osThread(robottask), NULL);
 
-#ifndef ONE_BOARD
-    osThreadDef(uitask, StartUITASK, osPriorityNormal, 0, 512);
-    uiTaskHandle = osThreadCreate(osThread(uitask), NULL);
-
-    HTMotorControlInit(); // 没有注册HT电机则不会执行
-#endif
 }
 
 __attribute__((noreturn)) void StartINSTASK(void const *argument)
@@ -109,9 +94,7 @@ __attribute__((noreturn)) void StartDAEMONTASK(void const *argument)
 {
     static float daemon_dt;
     static float daemon_start;
-#ifdef ONE_BOARD
     uint32_t diagnostics_at = HAL_GetTick();
-#endif
     BuzzerInit();
     LOGINFO("[freeRTOS] Daemon Task Start");
     for (;;)
@@ -120,7 +103,6 @@ __attribute__((noreturn)) void StartDAEMONTASK(void const *argument)
         daemon_start = DWT_GetTimeline_ms();
         DaemonTask();
         BuzzerTask();
-#ifdef ONE_BOARD
         uint32_t now = HAL_GetTick();
         if ((uint32_t)(now - diagnostics_at) >= 1000u)
         {
@@ -141,7 +123,6 @@ __attribute__((noreturn)) void StartDAEMONTASK(void const *argument)
                     (unsigned)status.payload_size);
 #endif
         }
-#endif
         daemon_dt = DWT_GetTimeline_ms() - daemon_start;
         if (daemon_dt > MC02_DAEMON_TASK_DELAY_MS)
             LOGERROR("[freeRTOS] Daemon task time %u us", (unsigned)(daemon_dt * 1000.0f));
@@ -165,18 +146,3 @@ __attribute__((noreturn)) void StartROBOTTASK(void const *argument)
         osDelay(MC02_ROBOT_TASK_DELAY_MS);
     }
 }
-
-#ifndef ONE_BOARD
-__attribute__((noreturn)) void StartUITASK(void const *argument)
-{
-    LOGINFO("[freeRTOS] UI Task Start");
-    MyUIInit();
-    LOGINFO("[freeRTOS] UI Init Done, communication with ref has established");
-    for (;;)
-    {
-        // 每给裁判系统发送一包数据会挂起一次,详见UITask函数的refereeSend()
-        UITask();
-        osDelay(1); // 即使没有任何UI需要刷新,也挂起一次,防止卡在UITask中无法切换
-    }
-}
-#endif

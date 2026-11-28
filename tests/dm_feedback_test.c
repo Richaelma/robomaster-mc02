@@ -13,7 +13,7 @@ int main(void)
 {
     const DmFeedbackConfig config = {
         .master_id = 0x6A1U,
-        .node_id = 9U,
+        .device_can_id = 9U,
         .position_limit_rad = 12.5f,
         .velocity_limit_rad_s = 30.0f,
         .torque_limit_nm = 10.0f,
@@ -25,7 +25,7 @@ int main(void)
 
     assert(DmFeedbackDecode(&config, config.master_id, minimum, sizeof(minimum), &sample) == DM_FEEDBACK_CANDIDATE);
     assert(sample.scale_valid);
-    assert(sample.node_id == config.node_id && sample.status == 0U);
+    assert(sample.node_id == config.device_can_id && sample.status == 0U);
     assert(sample.position_raw == 0U && sample.velocity_raw == 0U && sample.torque_raw == 0U);
     ExpectNear(sample.position_rad, -12.5f);
     ExpectNear(sample.velocity_rad_s, -30.0f);
@@ -33,7 +33,7 @@ int main(void)
     assert(sample.mos_temperature_c == 24U && sample.winding_temperature_c == 25U);
 
     assert(DmFeedbackDecode(&config, config.master_id, maximum, sizeof(maximum), &sample) == DM_FEEDBACK_CANDIDATE);
-    assert(sample.node_id == config.node_id && sample.status == 0xDU);
+    assert(sample.node_id == config.device_can_id && sample.status == 0xDU);
     assert(sample.position_raw == 0xFFFFU && sample.velocity_raw == 0xFFFU && sample.torque_raw == 0xFFFU);
     ExpectNear(sample.position_rad, 12.5f);
     ExpectNear(sample.velocity_rad_s, 30.0f);
@@ -54,7 +54,9 @@ int main(void)
     assert(DmFeedbackDecode(&config, config.master_id, NULL, sizeof(minimum), &sample) == DM_FEEDBACK_REJECTED);
 
     DmFeedbackConfig invalid = config;
-    invalid.node_id = 1U;
+    invalid.device_can_id = 1U;
+    assert(DmFeedbackDecode(&invalid, config.master_id, minimum, sizeof(minimum), &sample) == DM_FEEDBACK_REJECTED);
+    invalid.device_can_id = 0x809U;
     assert(DmFeedbackDecode(&invalid, config.master_id, minimum, sizeof(minimum), &sample) == DM_FEEDBACK_REJECTED);
     // Saved J4310 capture contains this register-read response, not a status sample.
     const uint8_t register_read[] = {1U, 0U, 0x33U, 2U, 0U, 0U, 0xC8U, 0x42U};
@@ -64,7 +66,10 @@ int main(void)
     assert(DmFeedbackDecode(&captured_register_config, 0U, register_write, sizeof(register_write), &sample) == DM_FEEDBACK_AMBIGUOUS);
     assert(sample.status == 1U && sample.position_raw == 32768U);
 
-    const DmFeedbackConfig raw_only = {.master_id = config.master_id, .node_id = config.node_id};
+    const DmFeedbackConfig raw_only = {.master_id = config.master_id, .device_can_id = 0x109U};
+    const uint8_t high_id_reply[] = {0x09U, 0x01U, 0x33U, 0x07U, 0U, 0U, 0U, 0U};
+    assert(DmFeedbackDecode(&raw_only, config.master_id, high_id_reply, sizeof(high_id_reply), &sample) == DM_FEEDBACK_AMBIGUOUS);
+    assert(sample.status == 1U && sample.position_raw == 32768U);
     assert(DmFeedbackDecode(&raw_only, config.master_id, mixed, sizeof(mixed), &sample) == DM_FEEDBACK_CANDIDATE);
     assert(!sample.scale_valid && sample.status == 1U && sample.mos_temperature_c == 35U);
     assert(sample.position_raw == 32768U && sample.velocity_raw == 2000U && sample.torque_raw == 0xABCU);

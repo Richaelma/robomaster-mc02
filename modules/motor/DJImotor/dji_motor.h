@@ -103,6 +103,8 @@ DJIMotorInstance *DJIMotorInitWheel(
 DJIMotorInstance *DJIMotorInitP630Wheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms);
+/* Register a P630 feedback filter without adding a motor to the control task. */
+DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t timeout_ms);
 /* A protected wheel needs recent valid feedback and, for P630, zero ESC fault code. */
 uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor);
 

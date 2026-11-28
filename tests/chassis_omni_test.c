@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include "general_def.h"
 #include "omni_kinematics.h"
+#include "robot_def.h"
 
 static void ExpectTargets(const OmniKinematics *model, float vx, float vy, float wz,
                           const float expected[OMNI_WHEEL_COUNT])
@@ -66,6 +67,21 @@ int main(void)
     invalid.wheels[3] = (OmniWheelPose){0, -120, -90};
     assert(!OmniKinematicsInit(&model, &invalid));
 
-    puts("Ordinary omni-wheel chassis tests passed");
+    // 采用单位传动比和测试上限，仅验证实车 CAD 的几何和各轮方向。
+    const OmniGeometry cad_layout = {
+        .wheels = {MC02_WHEEL_LF_POSE, MC02_WHEEL_RF_POSE, MC02_WHEEL_LB_POSE, MC02_WHEEL_RB_POSE},
+        .radius_mm = MC02_WHEEL_RADIUS_MM,
+        .motor_to_wheel_ratio = 1.0f,
+        .max_motor_rpm = 100.0f,
+    };
+    assert(OmniKinematicsInit(&model, &cad_layout));
+    const float cad_axis = 40.0f * RAD_2_DEGREE / (cad_layout.radius_mm * sqrtf(2.0f));
+    ExpectTargets(&model, 40, 0, 0, (float[]){-cad_axis, cad_axis, -cad_axis, cad_axis});
+    ExpectTargets(&model, 0, 40, 0, (float[]){cad_axis, cad_axis, -cad_axis, -cad_axis});
+    assert(OmniMotorTargets(&model, 0, 0, 1.0f, targets));
+    for (size_t i = 0; i < OMNI_WHEEL_COUNT; ++i)
+        assert(targets[i] > 157.0f && targets[i] < 159.0f);
+
+    puts("Ordinary omni-wheel chassis tests passed with synthetic and CAD geometries");
     return 0;
 }

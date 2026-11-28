@@ -17,6 +17,7 @@ HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef *uart, uint8_t
 {
     assert(buf != NULL && size > 0u);
     uart->RxState = HAL_UART_STATE_BUSY_RX;
+    uart->ErrorCode = 0u;
     uart->hdmarx->interrupts |= DMA_IT_HT;
     ++rx_arms;
     return HAL_OK;
@@ -144,8 +145,12 @@ int main(void)
     assert(rx_events == 1u && rx_size == 3u && rx_first_byte == 0x45 && rx_arms == 3u);
     HAL_UARTEx_RxEventCallback(&rs485_uart, 17u);
     assert(rx_events == 2u && rx_size == 0u && rx_arms == 4u);
+    rs485_uart.ErrorCode = HAL_UART_ERROR_FE | HAL_UART_ERROR_ORE;
     HAL_UART_ErrorCallback(&rs485_uart);
     assert(rx_arms == 5u && USARTIsReady(rs485));
+    assert(rs485_uart.ErrorCode == 0u && rs485->error_count == 1u);
+    assert(rs485->last_error == (HAL_UART_ERROR_FE | HAL_UART_ERROR_ORE));
+    assert(ordinary->error_count == 0u && ordinary->last_error == 0u);
 
     expect_guard = false;
     USARTSend(ordinary, payload, sizeof(payload), USART_TRANSFER_BLOCKING);

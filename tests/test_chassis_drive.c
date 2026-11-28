@@ -23,7 +23,7 @@ static Chassis_Ctrl_Cmd_s command;
 static Chassis_Upload_Data_s feedback;
 static FDCAN_RxHeaderTypeDef rx_header;
 static uint8_t rx_data[8];
-static uint32_t feedback_ids[4];
+static uint32_t feedback_ids[8];
 static int16_t wheel_tx[4];
 
 static void RequestWithSpeed(bool drive, bool clear_fault, float vx)
@@ -195,6 +195,7 @@ static void Receive(unsigned index, uint32_t dlc, const uint8_t data[8])
     assert(!rx_ready);
 }
 
+#if !MC02_CHASSIS_FEEDBACK_ONLY
 static void ExpectOutput(int16_t v1, int16_t v2, int16_t v3, int16_t v4)
 {
     const unsigned sent_before = sent;
@@ -202,6 +203,7 @@ static void ExpectOutput(int16_t v1, int16_t v2, int16_t v3, int16_t v4)
     assert(sent == sent_before + 1 && irq_mask == 0);
     assert(wheel_tx[0] == v1 && wheel_tx[1] == v2 && wheel_tx[2] == v3 && wheel_tx[3] == v4);
 }
+#endif
 
 #if MC02_CHASSIS_PROFILE_CONFIRMED
 static const uint8_t healthy_frame[8] = {0};
@@ -360,6 +362,35 @@ static void TestConfirmedProfile(void)
     assert(clock_reads == 0);
     TestWheelIntegralReset();
 }
+#elif MC02_CHASSIS_FEEDBACK_ONLY
+extern DJIMotorInstance *mc02_p630_feedback_by_id[8];
+extern volatile uint8_t mc02_p630_healthy_ids;
+
+static void TestFeedbackOnly(void)
+{
+    const uint8_t healthy_frame[8] = {0x12, 0x34, 0xff, 0xfd, 0xff, 0x9c, 0xfd, 0};
+    const uint8_t fault_frame[8] = {[7] = 7};
+    assert(filter_count == 8 && daemon_count == 0);
+    for (unsigned index = 0; index < filter_count; ++index)
+        assert(feedback_ids[index] == 0x201 + index);
+
+    Receive(0, FDCAN_DLC_BYTES_7, healthy_frame);
+    Receive(1, FDCAN_DLC_BYTES_8, fault_frame);
+    Receive(7, FDCAN_DLC_BYTES_8, healthy_frame);
+    Request(false, true);
+    DJIMotorControl();
+    Request(true, false);
+    DJIMotorControl();
+    assert(mc02_p630_healthy_ids == 0x80);
+    assert(mc02_p630_feedback_by_id[1]->esc_fault_code == 7);
+    assert(mc02_p630_feedback_by_id[7]->measure.ecd == 0x1234);
+    assert(mc02_p630_feedback_by_id[7]->measure.temperature == -3);
+    assert(feedback.wheel_fault_latched && sent == 0 && fifo_checks == 0);
+
+    time_ms += MC02_CHASSIS_FEEDBACK_TIMEOUT_MS;
+    ChassisTask();
+    assert(mc02_p630_healthy_ids == 0);
+}
 #else
 static void TestDefaultAndFeedbackFormats(void)
 {
@@ -407,6 +438,9 @@ int main(void)
 #if MC02_CHASSIS_PROFILE_CONFIRMED
     TestConfirmedProfile();
     puts("Synthetic chassis profile, CAN group and P630 fault interlocks passed");
+#elif MC02_CHASSIS_FEEDBACK_ONLY
+    TestFeedbackOnly();
+    puts("P630 feedback-only build received frames without CAN transmit requests");
 #else
     TestDefaultAndFeedbackFormats();
     puts("Default chassis stayed passive and legacy/P630 feedback formats passed");

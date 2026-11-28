@@ -1,5 +1,17 @@
 # basic_framework for DM-MC02 
 
+## 当前项目从这里开始
+
+当前分支是 MC02 单板工程。整车任务入口在 `application/robot.c`，实车参数集中在 `application/robot_def.h`。
+
+- [当前架构](.Doc/SYSTEM_ARCHITECTURE.md) 包含默认固件、可观测状态、电脑回归和独立镜像的实际范围。
+- [底盘联调步骤](.Doc/DEVELOPMENT_ROADMAP.md) 包含参数确认、方向检查和停车验收。
+- [VS Code 与 Ozone](.Doc/VSCode%2BOzone使用方法.md) 包含 DAPLink 附加和 ELF 配置。
+
+## 上游 MC02 移植说明（历史）
+
+以下保留跃鹿原移植与框架说明。当前功能以本页顶部的项目文档为准。
+
 为基于H723VGT6主控的达妙MC02开发板移植的湖大跃鹿战队电控通用嵌入式框架。
 
 主要改动有：修改BSP层，如设置FDCAN兼容CAN2.0标准的设置、适配M7内核的DSP库等。
@@ -299,22 +311,13 @@ app、module和bsp都有相应的rtos任务。其中bsp为创建任务提供了�
 
 建议以自上而下的方式阅读代码，app-》module-》bsp，为此我们还提供了框架的说明视频，分别讲解每个抽象层和总体的设计思路，介绍了bsp的依赖HAL，还有一些杂碎的开发相关知识：[basic_framework教程](https://space.bilibili.com/522795884/channel/collectiondetail)
 
-### 运行单个bsp/module测试
+### 当前测试入口
 
-**每个bsp和module的文件夹中都有各自的说明文档**，测试用例和使用方法都在文档中给出，非常方便。
-
-想要进行硬件查错、连线检查或测试，如测试开发板功能（外设）是否完好，电机电调能否正常使用，或给新人提供教学，只要：
-
-1. 将main.c中的`RoboInit()`函数删除，然后包含`bsp_init.h`头文件，在原`RoboInit()`的位置添加一个`BSPInit()`
-2. 包含用于测试的bsp或module头文件，根据说明文档的用例初始化对应的支持包或模块即可。
-3. 同时可以将实时系统的初始化注释或删除，在`main.c`的`while(1)`主循环中进行测试，也可以使用`bsp_tim.h`提供的定时任务。
-4. 编译，下载，运行，调试。
-
-我们为机械和视觉的同学能方便测试硬件模块的好坏，设计了一套通过串口和遥控器控制的**硬件功能测试程序**，使得其他技术组成员可以操作这个”黑箱“，在没有电控组成员的时候也不会卡住其他队员的进度。
+`python tests/run_offline_tests.py` 在电脑上运行主机回归。需要独立 J4310 镜像时，按 [静默监听说明](bench/j4310/README.md) 构建。实车底盘联调使用常规固件的应用入口和停车联锁。
 
 ### VSCode集成工具
 
-我们在`.vscode`下提供了编写好的一些任务，包括编译，烧录，启动RTT终端（LOG），启动Ozone调试等。有些功能需要配置vscode的插件设置或将一些可执行文件加入环境变量，这些步骤已经在[VSCode+Ozone使用方法.md](.Doc/VSCode+Ozone使用方法.md)中给出；`launch.json`里包含了最常见的四种调试任务：使用jlink-server/openocd，启动或附加调试。
+当前仓库在 VS Code 终端使用 `mingw32-make` 构建。用根目录的 `h723ozone.jdebug` 和 [VS Code 与 Ozone 配置](.Doc/VSCode%2BOzone使用方法.md) 附加调试。
 
 ### for pro-user
 

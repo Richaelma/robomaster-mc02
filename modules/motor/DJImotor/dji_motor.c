@@ -165,7 +165,8 @@ static void DecodeDJIMotor(CANInstance *_instance)
     if (motor->feedback_timeout_ms != 0 && (_instance->rx_len != 8 || rxbuff[0] >= 32U))
         return;
 
-    DaemonReload(motor->daemon);
+    if (motor->daemon != NULL)
+        DaemonReload(motor->daemon);
     motor->dt = DWT_GetDeltaT(&motor->feed_cnt);
 
     // 解析数据并对电流和速度进行滤波,电机的反馈报文具体格式见电机说明手册
@@ -289,6 +290,23 @@ DJIMotorInstance *DJIMotorInitP630Wheel(
     uint32_t command_timeout_ms)
 {
     return InitWheel(config, current_limit, feedback_timeout_ms, command_timeout_ms, 1);
+}
+
+DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t timeout_ms)
+{
+    DJIMotorInstance *motor = calloc(1, sizeof(*motor));
+    if (motor == NULL)
+        return NULL;
+
+    motor->motor_type = M3508;
+    motor->feedback_timeout_ms = timeout_ms;
+    motor->p630_feedback = 1U;
+    motor->stop_flag = MOTOR_STOP;
+    config.can_module_callback = DecodeDJIMotor;
+    config.id = motor;
+    // 只登记反馈过滤器，不登记 DJIMotorControl 的电机和发送组。
+    motor->motor_can_instance = CANRegister(&config);
+    return motor;
 }
 
 uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor)

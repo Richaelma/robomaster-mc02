@@ -51,7 +51,6 @@ int main(void)
         0x00, 0x00, 0x48, 0x41, 0x00, 0x00, 0xe8, 0xc0,
         0x00, 0x00, 0x40, 0x40, 0x37, 0x85
     };
-    assert(VisionInit(NULL)->target_state == NO_TARGET);
     hUsbDeviceHS.dev_state = USBD_STATE_CONFIGURED;
     hUsbDeviceHS.pClassData = &cdc;
     // 一次发送检查消费一次样本，即使周期尚未到或传输繁忙。

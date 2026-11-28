@@ -1,32 +1,15 @@
 # 四普通全向轮底盘
 
-单板 `ChassisInit()` 验证参数后注册 CAN1 四轮。底盘从 `chassis_cmd` 读取车体速度，从 `chassis_feed` 发布在线位图和故障状态。默认诊断构建保留这些消息，轮组保持禁止驱动。
+单板的 `RobotTask()` 先调用 `RobotCMDTask()`，再调用 `ChassisTask()`。`chassis_cmd` 传车体速度，`chassis_feed` 传四轮在线位图和故障状态。实车参数确认后，`ChassisInit()` 才注册 CAN1 四轮；默认构建保留消息入口，轮组禁用。
 
-`robot_def.h` 按 LF、RF、LB、RB 配置四个 `MC02_WHEEL_*_POSE`，每项为 `{x_mm, y_mm, drive_angle_deg}`。x 正向为前，y 正向为左，滚动方向的角度从前方逆时针量。轮半径、总减速比、转子 RPM 上限、电机方向和 CAN ID 在同一处配置。
+`robot_def.h` 按 LF、RF、LB、RB 配置四个 `MC02_WHEEL_*_POSE`，每项为 `{x_mm, y_mm, drive_angle_deg}`。几何来自 `D:\RoboMaster\机械\CUGB-D-000-承载总装-Z.STEP`。取上下承载板中心及云台轴共同的水平位置为原点（STEP X = −29.422905 mm，Z = 0 mm），STEP +X 映射车体前向，STEP −Z 映射车体左向，STEP +Y 向上。实车前向、轮位与电调编号的映射在台架核对。
+
+对四组轮毂同轴圆柱、装配变换和两排滚子几何取中心，得到配置中的滚动角和轮心。使用 Open CASCADE 7.9.3.1 复核装配变换及轮轴。名义滚动半径为滚子轴线距轮心 67.0 mm 加滚子中部半径 9.5 mm。带载有效半径需实测。CAD 显示电机座与轮毂同轴，装配中无独立传动级和减速箱内部齿轮。总减速比待按实物确认，DJI 原装 M3508 P19 的参考减速比为 `3591/187`。 [M3508 手册](https://cdn-hz.robomaster.com/robomasters/public/document/RoboMaster%20M3508%20P19%20Brushless%20DC%20Gear%20Motor.pdf)
 
 设 `c/s` 为滚动方向的余弦和正弦，轮缘速度是 `c * vx + s * vy + (x * s - y * c) * wz`。系数在初始化时计算，配置必须支持三个独立运动方向。超过轴速上限时，四轮按同一比例缩放。
 
-## 跃鹿原工程设计记录
+独立电机任务读取 P630 的转速反馈，计算四轮速度 PID 并提交 CAN 电流指令。当前底盘使用车体坐标和电机反馈。板载 IMU 供姿态遥测，裁判系统供接收状态观察。
 
+确认动力配置之前，可以用独立 CAN1 反馈构建在 Ozone 观察电调数据。调 PID 时，用正常手操入口给测试目标，用 Ozone 看轮速和 PID。`tests/` 里的底盘测试走电脑端主机回归。 [调试顺序](../../.Doc/DEVELOPMENT_ROADMAP.md) · [PID 观测表](../../.Doc/合理地进行PID参数整定.md)
 
-@Todo 使用条件编译，选择麦轮(全向轮),舵轮,平衡底盘
-## 工作流程
-
-首先进行初始化，`ChasissInit()`会被`RobotInit()`调用，进行裁判系统、底盘电机的初始化。如果为双板模式，则还会初始化IMU，并且将消息订阅者和发布者的初始化改为`CANComm`的初始化。
-
-操作系统启动后，工作顺序为：
-
-1. 从cmd模块获取数据（如果双板则从CANComm获取）
-2. 判断当前控制数据的模式，如果为停止则停止所有电机
-3. 根据控制数据，计算底盘的旋转速度
-4. 根据控制数据中yaw电机的编码器值`angle_offset`，将控制数据映射到底盘坐标系下
-5. 进行麦克纳姆轮的运动学解算，得到每个电机的设定值
-6. 获取裁判系统的数据，并根据底盘功率限制对输出进行限幅
-7. 由电机的反馈数据和IMU（如果有），计算底盘当前的真实运动速度
-8. 设置底盘反馈数据，包括运动速度和裁判系统数据
-9. 将反馈数据推送到消息中心（如果双板则通过CANComm发送）
-
-
-### 后续支持平衡底盘
-
-新增一个app balance_chassis
+跃鹿旧版麦轮、云台跟随和双板接口的说明保留在 Git 历史，可用 `git show 7e3005b:application/chassis/chassis.md` 查看。

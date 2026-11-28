@@ -35,8 +35,11 @@ typedef struct
     DMA_HandleTypeDef *hdmatx;
     HAL_UART_StateTypeDef gState;
     HAL_UART_StateTypeDef RxState;
+    uint32_t ErrorCode;
 } UART_HandleTypeDef;
 
+#define HAL_UART_ERROR_FE (1u << 2)
+#define HAL_UART_ERROR_ORE (1u << 3)
 #define USART_CR3_DEM (1u << 14)
 #define DMA_NORMAL 0u
 #define DMA_CIRCULAR 1u

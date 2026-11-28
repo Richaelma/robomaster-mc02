@@ -6,10 +6,10 @@ V3 硬件适配基线为 `68b109a`，浙大资料对照从 `06754eb` 开始。�
 
 | 设备 | 查到的代码或资料 | 本版适配状态 |
 |---|---|---|
-| 单块 MC02 | `application/robot_def.h` 的 `ONE_BOARD`，`application/robot.c` 的 `RobotInit` 和 `RobotTask` | 复用 STM32H723、FreeRTOS 和板内消息中心。两路板载 24 V 受控输出默认关闭。 |
+| 单块 MC02 | `application/robot.c` 的 `RobotInit` 和 `RobotTask` | 复用 STM32H723、FreeRTOS 和板内消息中心。两路板载 24 V 受控输出默认关闭。 |
 | 四只带减速箱 M3508 和四只 P630 | P630 `V2.0` 的 Custom User App 兼容 C620 分组电流和基本反馈。`p630电调/P630_M3508_V2.0_20260910.bin` 的 SHA-256 与原厂 Release 同名文件相符。 | CAN1 复用 DJImotor。P630 使用有符号温度和独立故障字节，故障进入四轮联锁。协议和联锁已过离线测试，逐台设置及实物失联行为待确认。 |
-| 四普通全向轮底盘 | `application/chassis/omni_kinematics.c` 用每轮中心和正向滚动方向做速度投影，按轮半径和齿比换算到电机轴。 | 中心位置及滚动方向待 CAD 或实测，默认底盘确认开关关闭。 |
-| 两只达妙 J 系列 | 论文阶段一 `gimbal/modules/motor/DMmotor` 使用同一 16/12/12 位反馈格式，旧 `DMMotorInit` 会发送使能，旧通用驱动的速度和扭矩量程也与阶段一读回记录有差异。 | 新增独立 CAN3 静默监听 ELF，解码通过离线测试。整车的两轴保持禁用，型号、协议配置和实物验证待确认。 [台架说明](../bench/j4310/README.md) |
+| 四普通全向轮底盘 | 从 `CUGB-D-000-承载总装-Z.STEP` 提取轮心、有效滚动轴和名义轮径。`omni_kinematics.c` 按这些几何及配置的齿比投影。 | CAD 几何已填入并通过离线算例。实际车体前向、带载半径和总传动比仍需核对，默认输出保持关闭。 [CAD 基准](../application/chassis/chassis.md) |
+| 两只达妙 J4310 | 论文阶段一 `gimbal/modules/motor/DMmotor` 使用同一 16/12/12 位反馈格式，旧驱动的速度和扭矩量程与阶段一读回记录有差异。 | 独立 CAN3 监听补充完整 11 位设备 ID 和控制器诊断，状态解码由合成帧验证。整车应用禁用，实物协议配置待确认。 [台架说明](../bench/j4310/README.md) |
 | 其他执行器 | CAN2 预留给另两只 P630。MG 系列留 RS485。本地 `20260326142653f.pdf` 是厂商 CAN 协议，`20260609135514f.pdf` 是 MS40–MS120 手册，目录内厂商示例为 CAN。厂商目录中的 MG4005E-i10 V3 有 RS485 和 CAN 版本。 | 单板保持禁用。实物型号和总线版本按铭牌或订单核实。 [厂商目录](https://teika-machine.co.jp/wp-content/uploads/2024/09/%E4%B8%8A%E6%B5%B7%E7%93%B4%E7%A9%BA%E7%A7%91%E6%8A%80%E6%9C%89%E9%99%90%E5%85%AC%E5%8F%B8%E3%80%80%E6%96%B0%E3%82%AB%E3%82%BF%E3%83%AD%E3%82%B0.pdf) |
 | 裁判系统 | `2027 机甲大师高校系列赛通信协议 V1.0.0` 的常规链路，电源管理模块串口 115200。旧 `referee_protocol.h` 有不同版本的载荷布局，例如 0x0201 旧定义 27 字节，新资料为 17 字节。 | USART1 接收，验证帧边界、CRC8/CRC16 和在线状态。单板版的诊断按帧 ID、长度、计数和时间工作。对应赛季的业务字段及 UI 仍需实物验证。 |
 | 手操 | `modules/remote/remote_control.c` 的 DR16/DBUS 入口，另有本地官方 `VT03&VT13使用说明书` 的 21 字节图传遥控帧和 DJI 校验例程 | UART5 是默认来源。在同一固件接口下可选择 USART10 的 VTM 来源，仅采用手操挡位、暂停和移动键。实际图传型号与固件、客户端登录与失联表现要实测。 |

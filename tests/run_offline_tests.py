@@ -22,7 +22,7 @@ CHASSIS_DRIVE = (
 
 CASES = (
     ("omni_chassis", (
-        "-Iapplication/chassis", "-Imodules", "tests/chassis_omni_test.c",
+        "-Iapplication", "-Iapplication/chassis", "-Imodules", "tests/chassis_omni_test.c",
         "application/chassis/omni_kinematics.c", "-lm",
     )),
     ("operator_state", ("-Iapplication/cmd", "tests/test_operator_state.c", "-lm")),
@@ -31,6 +31,7 @@ CASES = (
         "modules/algorithm/controller.c", "-lm",
     )),
     ("chassis_drive_default", CHASSIS_DRIVE),
+    ("chassis_feedback_only", ("-DMC02_CHASSIS_FEEDBACK_ONLY=1", *CHASSIS_DRIVE)),
     ("chassis_drive_synthetic", (
         "-include", "tests/fixtures/omni_profile.h", *CHASSIS_DRIVE,
     )),

@@ -1,73 +1,27 @@
 #include "bsp_init.h"
+#include "chassis.h"
 #include "robot.h"
+#include "robot_cmd.h"
 #include "robot_def.h"
 #include "robot_task.h"
-
-// 编译warning,提醒开发者修改机器人参数
-#ifndef ROBOT_DEF_PARAM_WARNING
-#define ROBOT_DEF_PARAM_WARNING
-#pragma message "check if you have configured the parameters in robot_def.h, IF NOT, please refer to the comments AND DO IT, otherwise the robot will have FATAL ERRORS!!!"
-#endif // !ROBOT_DEF_PARAM_WARNING
-
-#if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
-#include "chassis.h"
-#endif
-
-#ifdef ONE_BOARD
 #include "rm_referee.h"
-#endif
 
-#ifdef GIMBAL_BOARD
-#include "gimbal.h"
-#include "shoot.h"
-#endif
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
-#include "robot_cmd.h"
-#endif
-
-
-void RobotInit()
-{  
-    // 关闭中断,防止在初始化过程中发生中断
-    // 请不要在初始化过程中使用中断和延时函数！
-    // 若必须,则只允许使用DWT_Delay()
+void RobotInit(void)
+{
+    // 实例注册完成后再允许外设中断调用接收回调。
     __disable_irq();
-    
+
     BSPInit();
-
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     RobotCMDInit();
-#endif
-#ifdef ONE_BOARD
-    RefereeInit(&huart1); // 单板基线只接收裁判诊断，旧 UI 不启动
-#endif
-#ifdef GIMBAL_BOARD
-    GimbalInit();
-    ShootInit();
-#endif
-
-#if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
+    RefereeInit(MC02_REFEREE_UART);
     ChassisInit();
-#endif
+    OSTaskInit();
 
-    OSTaskInit(); // 创建基础任务
-
-    // 初始化完成,开启中断
     __enable_irq();
 }
 
-void RobotTask()
+void RobotTask(void)
 {
-#if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     RobotCMDTask();
-#endif
-#ifdef GIMBAL_BOARD
-    GimbalTask();
-    ShootTask();
-#endif
-
-#if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
     ChassisTask();
-#endif
-
 }
