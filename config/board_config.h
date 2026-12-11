@@ -10,4 +10,3 @@
 #define MC02_DBUS_UART (&huart5)
 // RS485 两路均为通用备用，当前不绑定电机。
 // USB CDC：NUC；SPI：板载 BMI088；SWD：DAPLink / Ozone。
-

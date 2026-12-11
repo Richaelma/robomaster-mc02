@@ -101,6 +101,9 @@ SECTIONS
   .rodata :
   {
     . = ALIGN(4);
+    /* Retain debugger-visible provenance even when no transport requests it. */
+    KEEP(*(.rodata.mc02_firmware_version))
+    KEEP(*(.rodata.mc02_git_revision))
     *(.rodata)         /* .rodata sections (constants, strings, etc.) */
     *(.rodata*)        /* .rodata* sections (constants, strings, etc.) */
     . = ALIGN(4);
