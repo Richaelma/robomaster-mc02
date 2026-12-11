@@ -1,3 +1,12 @@
+/**
+ * @file main.h
+ * @brief 主机测试使用的main.h接口替身。
+ * @details
+ * 仅提供目标模块在PC编译所需的最小声明/行为，不是STM32驱动或实物时序实现。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef TEST_RS485_USART_MAIN_H
 #define TEST_RS485_USART_MAIN_H
 

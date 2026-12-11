@@ -1,3 +1,8 @@
+<!-- @file MOTOR_CONTROL_CHAIN.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # MC02 整车电机控制链路与联调记录
 
 日期：2026-12-12。开发分支 `codex/motor-control-chain`，从已完成平台基线 `bb525af` 增量开发。本文记录 CAN2/CAN3 主动控制的代码、配置入口与实际验证结果，供填参和联调使用。未烧录、上电驱动或操作实物。

@@ -1,3 +1,12 @@
+/**
+ * @file daemon.h
+ * @brief Daemon静态实例及重载、在线、周期更新接口。
+ * @details
+ * 适用于设备生命计数，不替代带时间戳的电机反馈/参考联锁。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef MONITOR_H
 #define MONITOR_H
 

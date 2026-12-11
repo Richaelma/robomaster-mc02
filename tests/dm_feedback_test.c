@@ -1,3 +1,12 @@
+/**
+ * @file dm_feedback_test.c
+ * @brief J4310纯反馈字段、量程和寄存器歧义回归。
+ * @details
+ * 由tests/run_offline_tests.py选择编译执行，合成物理参数只在fixtures/；通过不代表实车已验收。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "dm_feedback.h"
 
 #include <assert.h>

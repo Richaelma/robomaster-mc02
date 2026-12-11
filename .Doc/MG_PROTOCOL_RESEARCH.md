@@ -1,3 +1,8 @@
+<!-- @file MG_PROTOCOL_RESEARCH.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # MG4005E-i10 CAN 协议研究与驱动交付记录
 
 核对日期：2026-12-12。没有连接、烧录或操作实物。所有原始本地资料保持只读；下载及 PDF 渲染放在系统临时目录 `mg-protocol-review/`。

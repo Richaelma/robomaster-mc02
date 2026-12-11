@@ -1,3 +1,14 @@
+/**
+ * @file robot_task.c
+ * @brief 五个业务任务、周期统计及系统级看门狗接入。
+ * @details
+ * INS 1 ms、Motor 1 ms、Robot 5 ms、Safety 10 ms、Telemetry 10 ms是配置目标。
+ * 周期宏在robot_config.h，优先级和声明栈在OSTaskInit；真实时序/栈水位需实测。
+ * INS初始化在任务首次运行时执行，Default/USB初始化位于Core/Src/freertos.c。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "robot_task.h"
 #include "robot.h"
 #include "robot_def.h"
@@ -26,6 +37,10 @@ volatile uint8_t mc02_watchdog_started;
 
 static uint32_t NowUs(void) { return (uint32_t)DWT_GetTimeline_us(); }
 
+/**
+ * @brief 记录任务耗时并等待下一次计划释放，跳过已经错过的周期。
+ * @note period_ms是目标周期；真实执行耗时和抖动保存在mc02_task_diagnostics。
+ */
 static void EndPeriod(MC02Task task, TickType_t *wake, uint32_t period_ms)
 {
     DiagnosticsTaskEnd(task, NowUs(), HAL_GetTick(), period_ms * 1000u);
@@ -35,6 +50,10 @@ static void EndPeriod(MC02Task task, TickType_t *wake, uint32_t period_ms)
     vTaskDelayUntil(wake, pdMS_TO_TICKS(period_ms));
 }
 
+/**
+ * @brief 首次执行INS初始化，然后以1 ms目标更新姿态。
+ * @note 该任务优先级AboveNormal；样本就绪与标定确认必须由消费者另行检查。
+ */
 static void StartINS(void const *argument)
 {
     (void)argument;
@@ -48,6 +67,10 @@ static void StartINS(void const *argument)
     }
 }
 
+/**
+ * @brief 以1 ms目标统一运行各电机驱动。
+ * @note 应用目标刷新较慢也不改变本任务周期，MG等驱动自行分频。
+ */
 static void StartMotor(void const *argument)
 {
     (void)argument;
@@ -60,6 +83,10 @@ static void StartMotor(void const *argument)
     }
 }
 
+/**
+ * @brief 以5 ms目标运行整车应用。
+ * @note 按RobotTask固定顺序更新目标和控制参考，不在此处理协议字节。
+ */
 static void StartRobot(void const *argument)
 {
     (void)argument;
@@ -72,6 +99,10 @@ static void StartRobot(void const *argument)
     }
 }
 
+/**
+ * @brief 启动2 s后检查Motor/Robot心跳，异常急停并停止喂狗。
+ * @note Safety任务调用；100 ms阈值与IWDG时间均需目标板验证，系统严重故障只复位解除。
+ */
 static void CheckWatchdog(uint32_t now)
 {
     if (now < 2000u)
@@ -97,6 +128,10 @@ static void CheckWatchdog(uint32_t now)
         HAL_IWDG_Refresh(&watchdog);
 }
 
+/**
+ * @brief 以10 ms目标执行总线恢复、Daemon、蜂鸣器、设备时效和看门狗。
+ * @note 每1 s采集堆和各任务最低栈余量；不得在服务中加入长阻塞业务。
+ */
 static void StartSafety(void const *argument)
 {
     (void)argument;
@@ -131,6 +166,10 @@ static void StartSafety(void const *argument)
     }
 }
 
+/**
+ * @brief 以10 ms目标提交姿态，按诊断间隔优先占用一次发送机会。
+ * @note 使用INS和通信诊断快照；USB忙或断线由下层跳过，不等待发送完成。
+ */
 static void StartTelemetry(void const *argument)
 {
     (void)argument;
@@ -169,6 +208,10 @@ static void StartTelemetry(void const *argument)
     }
 }
 
+/**
+ * @brief 创建五个业务线程并检查创建结果。
+ * @note RobotInit在调度器启动前调用一次；修改周期去robot_config.h，优先级/栈在此调整。
+ */
 void OSTaskInit(void)
 {
     osThreadDef(instask, StartINS, osPriorityAboveNormal, 0, 1024);
@@ -186,6 +229,10 @@ void OSTaskInit(void)
             SafetyLatchCritical(SAFETY_FAULT_TASK_CREATION);
 }
 
+/**
+ * @brief 锁存严重故障、尽力急停、关闭受控电源并停止执行。
+ * @note 分配失败、栈溢出或断言路径调用；不依赖调度继续运行，停止帧不保证物理到达。
+ */
 void MC02RtosFatal(uint32_t fault)
 {
     taskDISABLE_INTERRUPTS();

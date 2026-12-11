@@ -1,3 +1,13 @@
+/**
+ * @file BMI088driver.c
+ * @brief 保留的BMI088寄存器驱动，输出SI样本与采样状态。
+ * @details
+ * SPI2由INS初始化绑定；加速度m/s²、角速度rad/s，配置零偏先在传感器坐标扣除。
+ * 启动有界检查寄存器，不自动在线标定；静态标定必须显式调用，量程/寄存器依据Bosch手册。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "BMI088driver.h"
 #include "BMI088reg.h"
 #include "BMI088Middleware.h"
@@ -91,6 +101,10 @@ static uint8_t BMI088_Gyro_Init_Table[BMI088_WRITE_GYRO_REG_NUM][3] =
 
 };
 
+/**
+ * @brief 绑定SPI2、载入本车离线校正并检查加速度计/陀螺仪配置。
+ * @note INS启动期一次调用；calibrate=0不自动采零偏，寄存器依据Bosch BMI088手册。
+ */
 uint8_t BMI088Init(SPI_HandleTypeDef *bmi088_SPI, uint8_t calibrate)
 {
     BMI088_SPI = bmi088_SPI;
@@ -113,6 +127,10 @@ uint8_t BMI088Init(SPI_HandleTypeDef *bmi088_SPI, uint8_t calibrate)
     return error;
 }
 
+/**
+ * @brief 显式静止采样零偏，并验证重力和角速度稳定性。
+ * @note 由现场标定流程调用，不在常规INS启动自动执行；成功结果需记录温度并人工写回配置。
+ */
 uint8_t BMI088CalibrateGyro(uint16_t samples)
 {
     if (samples < 100u || samples > 6000u)
@@ -232,6 +250,10 @@ uint8_t bmi088_gyro_init(void)
     return BMI088_NO_ERROR;
 }
 
+/**
+ * @brief 读取SPI样本并转换加速度m/s²、角速度rad/s、温度°C。
+ * @note INS周期调用；比例/有效零偏来自imu_config.h，采样成功才更新时间和有效状态。
+ */
 uint8_t BMI088_Read(IMU_Data_t *bmi088)
 {
     uint8_t buf[8] = {0};

@@ -1,3 +1,12 @@
+/**
+ * @file vtm_operator.c
+ * @brief 图传21字节人工操作帧解析与来源代次。
+ * @details
+ * USART10回调校验CRC、通道范围、模式和暂停，RobotCMD读取快照；错误/超时撤销旧使能。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "vtm_operator.h"
 
 #include <string.h>

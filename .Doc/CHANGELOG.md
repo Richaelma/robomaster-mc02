@@ -1,3 +1,8 @@
+<!-- @file CHANGELOG.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 2026-12-12 GHOST-MANTA V1.0
 
 本轮 `codex/motor-control-chain` 在平台基线上补齐CAN2摩擦轮独立速度控制、MG V236/V240主动控制与CAN3 J4310 MIT控制，接入Shoot/Gimbal、INS姿态和基座角速度补偿，保持默认禁止输出。完整调用链、协议依据、测试和待实物项见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。以下为此前平台阶段记录。

@@ -1,3 +1,13 @@
+/**
+ * @file robot_cmd.c
+ * @brief 人工操作到受联锁底盘速度命令的转换。
+ * @details
+ * Robot任务每5 ms读取构建选择的VTM/DBUS，检查来源代次、停止回中和底盘反馈。
+ * 输出chassis_cmd，反馈来自chassis_feed；尚未绑定Shoot/Gimbal键位，也不接视觉指令。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "robot_def.h"
 #include "robot_cmd.h"
 #include "remote_control.h"
@@ -54,6 +64,10 @@ static float DBUSNormalizedAxis(int16_t value)
 }
 #endif
 
+/**
+ * @brief 从构建固定的VTM或DBUS读取归一化人工运动意图。
+ * @note Robot任务调用；返回方向量尚不是mm/s或rad/s，停止/代次信息另填入input。
+ */
 static OperatorMotion_s ReadOperator(OperatorInput_s *input)
 {
 #if MC02_OPERATOR_USE_VTM
@@ -92,6 +106,10 @@ static OperatorMotion_s ReadOperator(OperatorInput_s *input)
 #endif
 }
 
+/**
+ * @brief 初始化一种人工来源并注册底盘命令/反馈话题。
+ * @note 启动期一次调用；不注册云台、发射或视觉执行器命令。
+ */
 void RobotCMDInit(void)
 {
 #if MC02_OPERATOR_USE_VTM
@@ -106,6 +124,10 @@ void RobotCMDInit(void)
     chassis_feed_sub = SubRegister("chassis_feed", sizeof(Chassis_Upload_Data_s));
 }
 
+/**
+ * @brief 结合人工状态与四轮反馈生成车体速度命令。
+ * @note Robot任务5 ms；只有完整底盘配置、四轮健康和人工重新使能后发布运动参考。
+ */
 void RobotCMDTask(void)
 {
     OperatorInput_s input = {0};

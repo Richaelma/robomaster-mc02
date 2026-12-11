@@ -1,3 +1,13 @@
+/**
+ * @file lk_feedback.c
+ * @brief 瓴控V236/V240字段分支及保留的旧被动V236解码。
+ * @details
+ * 按各类状态分别记录帧数与时间戳，避免把稀疏应答当同次采样。
+ * 新MG驱动调用DecodeVersion，旧Decode/Register仅供显式V236兼容；独立双编码器valid始终未确认。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "lk_feedback.h"
 #include "motor_manager.h"
 #include "../../../config/motor_config.h"
@@ -21,6 +31,12 @@ static uint16_t ReadLE16(const uint8_t *data)
     return (uint16_t)data[0] | ((uint16_t)data[1] << 8);
 }
 
+/**
+ * @brief 根据显式版本解析8字节MG应答并分别更新时间戳。
+ * @note 9A：D1 S8°C，D2..3 U16 0.01V，D4..5 S16 0.01A；V236 D6完整状态/D7故障，V240 D6高4位状态、低4位与D7合12位故障。
+ * 9C/A1..A8：D2..3 S16 Iq原值，D4..5 S16电机deg/s，D6..7 U16原始位置，均小端；电流比例由实机确认。
+ * 90旧版D2/4/6三个U16，新版D1选择器和D4..7 U32；92 D1..7 S56电机0.01deg，94 D4..7 U32 0.01deg。
+ */
 static LKMGFeedbackResult Decode(LKMGFeedback *feedback, const uint8_t *data,
                                  size_t length, uint32_t timestamp_ms,
                                  uint16_t protocol_version, bool passive)
@@ -132,6 +148,10 @@ LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *dat
     return Decode(feedback, data, length, timestamp_ms, 236u, true);
 }
 
+/**
+ * @brief 供明确版本的单主控链路解析V236/V240反馈。
+ * @note 主动控制回包和零物理量合法，不使用旧被动零载荷歧义规则；实际两编码器映射仍未知。
+ */
 LKMGFeedbackResult LKMGFeedbackDecodeVersion(LKMGFeedback *feedback, const uint8_t *data,
                                              size_t length, uint32_t timestamp_ms,
                                              uint16_t protocol_version)
@@ -185,6 +205,10 @@ static void ReceiveStatus(CANInstance *can)
     MotorManagerPublish(2, can->rx_id, &feedback);
 }
 
+/**
+ * @brief 保留旧显式V236被动过滤器登记接口。
+ * @note 当前MotorFeedbackInit已使用MGInit(output_enabled=false)作版本化只收，不退回旧接口猜版本。
+ */
 bool LKMGFeedbackRegister(LKMGFeedback *feedback, FDCAN_HandleTypeDef *can_handle,
                           uint32_t device_id)
 {

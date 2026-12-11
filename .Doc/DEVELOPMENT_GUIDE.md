@@ -1,6 +1,11 @@
+<!-- @file DEVELOPMENT_GUIDE.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 配置、编译与后续开发
 
-考完试后先打开 `config/motor_config.h`，按 [CALIBRATION_CHECKLIST](CALIBRATION_CHECKLIST.md) 填写四轮 ID、方向、PID、电流/速度上限和机械复核结果。之后填写 `config/imu_config.h` 的安装、零偏和温控参数。默认配置可以编译并进行诊断。
+开始配置与联调前先打开 `config/motor_config.h`，按 [CALIBRATION_CHECKLIST](CALIBRATION_CHECKLIST.md) 填写四轮 ID、方向、PID、电流/速度上限和机械复核结果。之后填写 `config/imu_config.h` 的安装、零偏和温控参数。默认配置可以编译并进行诊断。
 
 ## 编译与主机验证
 

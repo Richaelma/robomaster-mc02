@@ -4,11 +4,16 @@
  * @author  Wang Hongxi
  * @version V1.2.0
  * @date    2022/3/8
- * @brief   attitude update with gyro bias estimate and chi-square test
+ * @brief   四元数EKF状态、噪声参数和更新接口。
  ******************************************************************************
  * @attention
  *
  ******************************************************************************
+ * @details
+ * 原作者、原版本日期保留；Initialized/Valid与拒绝计数供INS传播算法状态。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #ifndef _QUAT_EKF_H
 #define _QUAT_EKF_H
@@ -34,7 +39,7 @@ typedef struct
     uint64_t ErrorCount;
     uint64_t UpdateCount;
 
-    float q[4];        // 四元数估计值
+    float q[4]; // 单位四元数{w,x,y,z}，测量坐标到重力参考。
     float GyroBias[3]; // 陀螺仪零偏估计值
 
     float Gyro[3];
@@ -57,7 +62,7 @@ typedef struct
     float Q2; // 陀螺仪零偏过程噪声
     float R;  // 加速度计量测噪声
 
-    float dt; // 姿态更新周期
+    float dt; // 实际姿态更新时间间隔s，非固定任务宏值。
     mat ChiSquare;
     float ChiSquare_Data[1];      // 卡方检验检测函数
     float ChiSquareTestThreshold; // 卡方检验阈值

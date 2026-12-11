@@ -1,3 +1,13 @@
+/**
+ * @file shoot.c
+ * @brief 左右摩擦轮及MG拨弹的基本启停与参考管理。
+ * @details
+ * Robot任务5 ms处理ShootSetCommand复制的周期命令；摩擦轮RPM转deg/s，MG保持输出轴rad/rad/s。
+ * 协议/PID发送留给驱动和Motor任务；不包含完整单发/连发、热量或弹速策略。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "shoot.h"
 #include "robot_def.h"
 #include "dji_motor.h"
@@ -15,6 +25,10 @@ static Shoot_Upload_Data_s feedback = {.isolated = 1};
 static const int directions[2] = MC02_FRICTION_DIRECTIONS;
 static const float maximum_rpm[2] = MC02_FRICTION_MAX_RPM;
 
+/**
+ * @brief 校验两路配置并登记可独立停止的P630速度实例。
+ * @note ShootInit启动期调用；RPM上限、电流计数和速度PID全部来自本车配置。
+ */
 static void InitFriction(void)
 {
     if (!MC02_FRICTION_PROFILE_CONFIRMED || !MC02_CAN2_BITRATE_CONFIRMED)
@@ -55,6 +69,10 @@ static void InitFriction(void)
     }
 }
 
+/**
+ * @brief 登记双摩擦轮与单MG，发布完整配置掩码。
+ * @note RobotInit调用一次；MGInit登记成功不等于允许输出，还检查MGStatus.configured。
+ */
 void ShootInit(void)
 {
     InitFriction();
@@ -86,6 +104,10 @@ void ShootInit(void)
     feedback.isolated = feedback.configured_mask == 0;
 }
 
+/**
+ * @brief 原子复制发射目标与时间，OFF立即标记驱动停止。
+ * @note 上层周期刷新；协议打包不在这里执行，代次用于拒绝计算中的旧命令覆盖新停止。
+ */
 void ShootSetCommand(const Shoot_Ctrl_Cmd_s *command)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -104,12 +126,21 @@ void ShootSetCommand(const Shoot_Ctrl_Cmd_s *command)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 提交SHOOT_OFF，分别停止摩擦轮和拨弹请求。
+ * @note 普通拨弹停止保持角度参考，不发送可能清圈数的0x80。
+ */
 void ShootStop(void)
 {
     const Shoot_Ctrl_Cmd_s stop = {0};
     ShootSetCommand(&stop);
 }
 
+/**
+ * @brief 更新反馈、独立摩擦轮参考与MG速度/位置请求。
+ * @note Robot任务5 ms；RPM乘6交给既有deg/s速度环，MG接口保持输出轴rad/rad/s。
+ * 清本地故障仅在OFF接受，设备真实ON不等同于应用正在请求运动。
+ */
 void ShootTask(void)
 {
     const uint32_t mask = __get_PRIMASK();

@@ -1,3 +1,8 @@
+<!-- @file CALIBRATION_CHECKLIST.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 实物标定清单
 
 先打开 `config/motor_config.h`。默认零值与确认位 0 表示 UNCONFIGURED，完成对应台架检查后再确认。已知的 CAN 总线和串口映射位于 `config/board_config.h`。

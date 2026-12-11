@@ -1,3 +1,12 @@
+/**
+ * @file test_algorithm_math.c
+ * @brief PID及控制数学工具的离线数值回归。
+ * @details
+ * 由tests/run_offline_tests.py选择编译执行，合成物理参数只在fixtures/；通过不代表实车已验收。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "control_math.h"
 #include "controller.h"
 #include <assert.h>

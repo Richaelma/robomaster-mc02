@@ -1,3 +1,14 @@
+/**
+ * @file mg_motor.c
+ * @brief 单个CAN2 MG的明确版本收发、输出轴目标与联锁。
+ * @details
+ * V236/V240显式选择，Init不发帧；Motor任务分频查询状态/角度，88后确认真实ON才A2/A4。
+ * 正常每控制周期先发运动帧、再至多一条查询；81停止不清圈数，80仅显式Disable。
+ * 官方字段/不同固件电流比例/双编码器缺口依据见.Doc/MG_PROTOCOL_RESEARCH.md，不猜独立两端映射。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "mg_motor.h"
 
 #include <limits.h>
@@ -55,6 +66,11 @@ static bool MotorOn(const LKMGFeedback *raw)
     return raw->status1.motor_state == (cfg.protocol_version == 240u ? 3u : 0u);
 }
 
+/**
+ * @brief 按每类字段各自时效合成MG通用反馈。
+ * @note 9C速度为电机侧deg/s，换算方向/R后输出rad/s；92 S56电机角0.01deg换算输出rad并扣零点。
+ * 位置确认前不置有效位，90模组值不转换为未经证实的独立双编码器角。
+ */
 static MotorFeedback Feedback(const LKMGFeedback *raw, uint32_t now)
 {
     MotorFeedback result = {.timestamp_ms = state.feedback.timestamp_ms};
@@ -115,6 +131,10 @@ MGStatus MGReadStatus(uint32_t now_ms)
     return result;
 }
 
+/**
+ * @brief 接收MG状态、控制回包、启停确认与白名单参数回复。
+ * @note CAN2 ISR；实际RX ID由配置明确选择，版本解析不自动猜测，发布到MotorManager。
+ */
 static void Receive(CANInstance *instance)
 {
     if (instance->rx_len != 8u)
@@ -172,6 +192,10 @@ static bool Configured(void)
            cfg.command_timeout_ms >= cfg.control_period_ms;
 }
 
+/**
+ * @brief 建立单MG静态实例，按显式版本登记接收，初态停止。
+ * @note ShootInit或只收注册调用；返回登记成功，完整输出许可另看MGStatus.configured；无TX。
+ */
 bool MGInit(const MGConfig *config)
 {
     cfg = *config;
@@ -220,6 +244,10 @@ static bool SetTarget(MGControlMode mode, float value, uint32_t now)
     return true;
 }
 
+/**
+ * @brief 设置应用方向的输出轴速度rad/s并请求显式启动。
+ * @note ShootTask周期调用，实际A2由MGTask生成；超配置速度或联锁不满足时拒绝。
+ */
 bool MGSetSpeed(float output_rad_s, uint32_t now_ms)
 {
     if (fabsf(output_rad_s) > cfg.max_output_speed_rad_s)
@@ -227,6 +255,10 @@ bool MGSetSpeed(float output_rad_s, uint32_t now_ms)
     return SetTarget(MG_SPEED, output_rad_s, now_ms);
 }
 
+/**
+ * @brief 设置相对机械零点的输出轴位置rad。
+ * @note 只有位置/内部限流确认后允许A4；换算到电机侧S32与U16速度字段，检查机械行程。
+ */
 bool MGSetPosition(float output_rad, uint32_t now_ms)
 {
     const float motor_centideg = (output_rad + cfg.output_zero_rad) *
@@ -242,6 +274,10 @@ bool MGSetPosition(float output_rad, uint32_t now_ms)
     return SetTarget(MG_POSITION, output_rad, now_ms);
 }
 
+/**
+ * @brief 请求81零扭矩停止，保留角度参考。
+ * @note 已进入开启/运行后保留待确认停止，Motor周期重试；不调用80清圈数。
+ */
 void MGStop(void)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -256,6 +292,10 @@ void MGStop(void)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 显式请求80关闭。
+ * @note 旧固件可能清圈数，只在调用者明确要求时使用，不作为普通Stop。
+ */
 void MGDisable(void)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -269,6 +309,10 @@ void MGDisable(void)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 停止、已确认回包在线且设备无故障时清本地锁存。
+ * @note 不会发送9B清设备错误或修改电机参数；仍需新的运动目标。
+ */
 bool MGClearFault(void)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -291,6 +335,10 @@ static void Fault(uint32_t faults)
     MGStop();
 }
 
+/**
+ * @brief 复制固定8字节帧并用timeout0向CAN2提交。
+ * @note TX=0x140+节点ID；RX默认相同，V240可配置0x180+ID，按实机AckID确认。
+ */
 static bool Send(const uint8_t data[8])
 {
     const uint32_t mask = __get_PRIMASK();
@@ -331,6 +379,10 @@ static uint8_t ParameterType(uint16_t id)
     return 0u;
 }
 
+/**
+ * @brief 排队V240白名单只读参数查询。
+ * @note 停止时调用；40回包D1低4位类型/高4位状态，D2..3参数ID小端，D4..7值，F32保留IEEE位型。
+ */
 bool MGReadParameter(uint16_t id)
 {
     const uint8_t type = ParameterType(id);
@@ -344,6 +396,12 @@ bool MGReadParameter(uint16_t id)
     return true;
 }
 
+/**
+ * @brief 按配置周期同步开启状态、发送A2/A4并轮询状态/角度。
+ * @note Motor 1 ms调用、默认5 ms分频；实际tick和共享状态在短锁内读取，待停止不受普通周期或输出许可阻挡。
+ * A2：D2..3=S16电流限幅原始计数，D4..7=S32电机速度0.01deg/s；
+ * A4：D2..3=U16电机最大速度deg/s，D4..7=S32电机角0.01deg，均小端；0x88后需真实9A ON确认。
+ */
 void MGTask(uint32_t now_ms, bool output_allowed)
 {
     if (can == NULL)

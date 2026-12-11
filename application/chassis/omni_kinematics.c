@@ -1,3 +1,13 @@
+/**
+ * @file omni_kinematics.c
+ * @brief 按实际轮心和滚动方向计算普通全向轮正逆运动学。
+ * @details
+ * 车体x前/y左，z逆时针；几何mm/deg，车体参考mm/s、rad/s，转子速度deg/s。
+ * 初始化缓存投影与最小二乘正解算，运行只投影和同比限速，不访问硬件。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "omni_kinematics.h"
 
 #include <math.h>
@@ -16,6 +26,10 @@ static float OmniDeterminant(
          + a_yaw * (b->forward * c->left - b->left * c->forward);
 }
 
+/**
+ * @brief 校验几何并预计算轮位投影和最小二乘正解算矩阵。
+ * @note 应用初始化调用；滚动角从车体+x逆时针量，比例为转子/轮端。
+ */
 bool OmniKinematicsInit(OmniKinematics *model, const OmniGeometry *geometry)
 {
     model->max_motor_deg_s = 0.0f;
@@ -58,7 +72,7 @@ bool OmniKinematicsInit(OmniKinematics *model, const OmniGeometry *geometry)
 
     model->motor_deg_per_mm = motor_deg_per_mm;
     model->max_motor_deg_s = geometry->max_motor_rpm * RPM_2_ANGLE_PER_SEC;
-    // Least-squares forward kinematics. Normalize the yaw column to avoid mixing mm and unit vectors.
+    // 正解算缓存(AᵀA)⁻¹Aᵀ；先按轮位尺度归一化旋转列，避免mm与单位方向混合恶化条件数。
     float projection[OMNI_WHEEL_COUNT][3];
     float normal[3][3] = {0};
     for (size_t wheel = 0; wheel < OMNI_WHEEL_COUNT; ++wheel)
@@ -95,6 +109,10 @@ bool OmniKinematicsInit(OmniKinematics *model, const OmniGeometry *geometry)
     return true;
 }
 
+/**
+ * @brief 将车体速度投影为四轮转子deg/s，并保持比例统一限速。
+ * @note rim=vx*cos(a)+vy*sin(a)+(x*sin(a)-y*cos(a))*wz；乘齿比/半径及rad→deg。
+ */
 bool OmniMotorTargets(
     const OmniKinematics *model, float vx, float vy, float wz, float targets[OMNI_WHEEL_COUNT])
 {
@@ -121,6 +139,10 @@ bool OmniMotorTargets(
     return true;
 }
 
+/**
+ * @brief 从方向与模型一致的转子deg/s估计车体mm/s和rad/s。
+ * @note 使用初始化缓存的最小二乘伪逆；这是速度解算，不含积分里程计。
+ */
 bool OmniBodyVelocity(const OmniKinematics *model, const float motor_deg_s[OMNI_WHEEL_COUNT],
                       float *vx, float *vy, float *wz)
 {

@@ -1,15 +1,21 @@
 /**
  * @file dji_motor.h
  * @author neozng
- * @brief DJI智能电机头文件
+ * @brief DJI/P630实例、转子反馈与速度控制接口。
  * @version 0.2
  * @date 2022-11-01
  *
- * @todo  1. 给不同的电机设置不同的低通滤波器惯性系数而不是统一使用宏
-          2. 为M2006和M3508增加开环的零位校准函数,并在初始化时调用(根据用户配置决定是否调用)
+ * @note 当前速度/电流平滑沿用已有系数，实物增益和限制集中在config/。
+ *       初始化保持停止，不执行自动校零或参考车参数复制。
 
  * @copyright Copyright (c) 2022 HNU YueLu EC all rights reserved
  *
+ * @details
+ * 当前主动使用M3508/P630；SetRef速度单位是转子deg/s，Shoot的RPM在应用层乘6。
+ * 实例初始化保持停止，零位/实物参数不能从参考机器复制，不会自动执行机械校准。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 
 #ifndef DJI_MOTOR_H
@@ -97,24 +103,24 @@ typedef struct
  */
 DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config);
 
-/* Initialize a C620-compatible wheel stopped, with feedback and current guards. */
+/* 建立受保护速度轮实例，初态停止；含反馈/命令期限与电流计数限幅。 */
 DJIMotorInstance *DJIMotorInitWheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms);
-/* P630 DJI CAN adds an ESC fault code to the C620-compatible feedback frame. */
+/* P630协议在兼容字段之外提供D7电调故障码，须走对应反馈适配。 */
 DJIMotorInstance *DJIMotorInitP630Wheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms);
-/* P630 speed motor, IDs 1..8. SetRef uses deg/s; stops are independent within a CAN group. */
+/* P630独立速度实例，ID1..8；SetRef用转子deg/s，同组按槽独立停止。 */
 DJIMotorInstance *DJIMotorInitP630Speed(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms);
-/* Register a P630 feedback filter without adding a motor to the control task. */
+/* 只登记P630接收过滤器，不加入控制任务或电流发送组。 */
 DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t timeout_ms);
-/* A protected wheel needs recent valid feedback and, for P630, zero ESC fault code. */
+/* 反馈在线要求新鲜有效，P630还要求电调故障为零；不代表应用已使能。 */
 uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor);
 
-/* Read and acknowledge an observed drive fault. Call with interrupts masked. */
+/* 读取并消费驱动故障事件；调用方屏蔽中断后由应用保存锁存，不能自动恢复运动。 */
 uint8_t DJIMotorTakeDriveFault(DJIMotorInstance *motor);
 
 /**

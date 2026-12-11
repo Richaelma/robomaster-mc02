@@ -2,6 +2,12 @@
  * @file rm_referee.c
  * @author kidneygood
  * @copyright Copyright (c) 2022
+  * @brief 裁判USART1 DMA/IDLE接收、流解析与一致数据读取。
+ * @details
+ * UART回调送流解析和显式版本业务解码，应用只读快照；掉线/CRC错误不执行控制动作。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 
 #include "rm_referee.h"
@@ -33,6 +39,10 @@ static void ConsumeFrame(const uint8_t *frame, uint16_t size)
                       size, last_frame_ms);
 }
 
+/**
+ * @brief 把当前DMA/IDLE数据块送入裁判流解析器。
+ * @note USART接收回调上下文；UART错误或长间断清半包，CRC/长度通过后才进入ConsumeFrame。
+ */
 static void RefereeRxCallback(void)
 {
     if (!referee_usart_instance || !referee_usart_instance->recv_size)
@@ -55,6 +65,10 @@ static void RefereeRxCallback(void)
                       ConsumeFrame);
 }
 
+/**
+ * @brief 登记USART1裁判接收缓冲与回调。
+ * @note RobotInit调用一次，真实波特率/帧格式在Cube UART配置中维护。
+ */
 void RefereeInit(UART_HandleTypeDef *referee_usart_handle)
 {
     USART_Init_Config_s conf = {
@@ -84,6 +98,10 @@ RefereeDiagnostics RefereeReadDiagnostics(void)
     return diagnostics;
 }
 
+/**
+ * @brief 原子复制业务字段并重新判定各类时效。
+ * @note 应用只读接口；功率/热量旧数值必须配合有效位，不能因链路曾在线永久使用。
+ */
 RefereeData RefereeReadData(void)
 {
     const uint32_t interrupt_mask = __get_PRIMASK();

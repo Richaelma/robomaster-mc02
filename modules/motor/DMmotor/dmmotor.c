@@ -1,3 +1,14 @@
+/**
+ * @file dmmotor.c
+ * @brief 两台J4310的显式启动、MIT发送与故障停止。
+ * @details
+ * 固定两实例，CAN3 TX=ESC_ID、RX=MST_ID；Init仅注册，显式目标才FC，确认新status=1后MIT。
+ * 1 ms Motor任务更新；FD失败/未确认保持停止请求，不自动发送FB清错、FE校零或写寄存器。
+ * MIT及反馈依据J4310-2EC V1.1/V1.2手册，版本/页码和量程来源见.Doc/MOTOR_CONTROL_CHAIN.md。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "dmmotor.h"
 
 #include <math.h>
@@ -81,6 +92,10 @@ static void ObserveTimeoutsLocked(DMMotorInstance *motor, uint32_t now)
         LatchFaultLocked(motor, DM_FAULT_FEEDBACK_TIMEOUT);
 }
 
+/**
+ * @brief 解析本轴CAN反馈、维护启停确认和故障，并发布SI值。
+ * @note CAN3 ISR；运动字段位置见dm_feedback.c，MST_ID必须各轴唯一。
+ */
 static void DecodeDMFeedback(CANInstance *can)
 {
     DMMotorInstance *motor = can->id;
@@ -131,6 +146,10 @@ static void DecodeDMFeedback(CANInstance *can)
 
 static bool PositiveFinite(float value) { return isfinite(value) && value > 0.0f; }
 
+/**
+ * @brief 校验实机协议配置并登记一个固定J4310实例，零发送。
+ * @note GimbalInit调用一次；CAN3 TX=ESC_ID、RX=MST_ID，PMAX/VMAX/TMAX来自本机读回。
+ */
 DMMotorInstance *DMMotorInit(const DMMotorConfig *config)
 {
     if (!config || motor_count == DM_MOTOR_CNT || !config->protocol_confirmed ||
@@ -173,6 +192,10 @@ DMMotorInstance *DMMotorInit(const DMMotorConfig *config)
     return motor;
 }
 
+/**
+ * @brief 提交显式MIT目标；首次请求进入等待使能反馈阶段。
+ * @note Gimbal 5 ms调用，记录命令期限；停止后未确认/故障未清时拒绝，不能借此自动清设备故障。
+ */
 bool DMMotorSetMITCommand(DMMotorInstance *motor, const DMMITCommand *command)
 {
     const bool valid = isfinite(command->position_rad) && isfinite(command->velocity_rad_s) &&
@@ -206,6 +229,10 @@ bool DMMotorSetMITCommand(DMMotorInstance *motor, const DMMITCommand *command)
     return true;
 }
 
+/**
+ * @brief 设置本轴停止状态与待FD请求。
+ * @note 应用可调用；实际提交由Motor周期完成，不修改零位/寄存器。
+ */
 void DMMotorStop(DMMotorInstance *motor)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -214,6 +241,10 @@ void DMMotorStop(DMMotorInstance *motor)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 在停止及系统/设备条件满足时清本地故障。
+ * @note 不会发送FB；清除不重放目标，调用者须等停止确认后重新给命令。
+ */
 bool DMMotorClearFault(DMMotorInstance *motor)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -249,6 +280,11 @@ static uint16_t EncodeSymmetric(float value, float limit, uint16_t full_scale)
     return (uint16_t)((Clamp(value, -limit, limit) / limit + 1.0f) * 0.5f * full_scale);
 }
 
+/**
+ * @brief 将物理目标量化为P16/V12/Kp12/Kd12/T12。
+ * @note J4310手册MIT：D0..1=P；D2及D3高半字节=V；D3低半字节及D4=Kp；
+ * D5及D6高半字节=Kd；D6低半字节及D7=T，位段高位在前。P/V/T按实机对称范围，Kp0..500、Kd0..5。
+ */
 static void PackMIT(const DMMotorConfig *config, const DMMITCommand *command, uint8_t data[8])
 {
     const uint16_t p = EncodeSymmetric(command->position_rad, config->position_limit_rad, 65535);
@@ -276,6 +312,11 @@ static bool IsReservedCommand(const uint8_t data[8])
     return data[7] >= 0xFB && data[7] <= 0xFE;
 }
 
+/**
+ * @brief 决定FC/MIT/FD，并在入队前复核最新状态与目标代次。
+ * @note Motor任务调用；FF×7+FC使能、FD失能，FB清错/FE校零均不自动发送。
+ * 普通MIT若量化后碰撞管理帧形状则拒绝，避免意外校零；停止帧失败保持待重试。
+ */
 static void ControlMotor(DMMotorInstance *motor)
 {
     enum { NO_FRAME, ENABLE_FRAME, MIT_FRAME, STOP_FRAME } action = NO_FRAME;
@@ -349,12 +390,20 @@ static void ControlMotor(DMMotorInstance *motor)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 依次更新两轴，按各自控制周期非阻塞发送。
+ * @note 现有1 ms Motor任务调用；时间与反馈在锁内取样，避免ISR跨tick引发假超时。
+ */
 void DMMotorControl(void)
 {
     for (unsigned i = 0; i < motor_count; ++i)
         ControlMotor(&motors[i]);
 }
 
+/**
+ * @brief 锁存两轴Safety故障并强制待FD立即到期。
+ * @note 统一急停随后调用DMMotorControl尽力入队；内核停止后不能保证失败帧继续重试。
+ */
 void DMMotorEmergencyStop(void)
 {
     const uint32_t mask = __get_PRIMASK();

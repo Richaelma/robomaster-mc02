@@ -1,3 +1,8 @@
+<!-- @file TEST_REPORT.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # V1.0 集成验收报告
 
 本文件保留 `codex/driver-platform-v1` 平台阶段的验收快照。后续 CAN2/CAN3 主动驱动、Gimbal/Shoot 接入及最新构建结果以 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md) 为准。

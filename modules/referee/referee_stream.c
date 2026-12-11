@@ -1,3 +1,12 @@
+/**
+ * @file referee_stream.c
+ * @brief 裁判字节流的分包、粘包、CRC校验和重同步。
+ * @details
+ * 不解释具体赛季业务字段；接收方提供完整合法帧处理函数。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "referee_stream.h"
 
 #include <string.h>

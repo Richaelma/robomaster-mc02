@@ -1,3 +1,12 @@
+/**
+ * @file dm_feedback.h
+ * @brief J4310候选反馈的原始量、量程配置和解码结果。
+ * @details
+ * 16/12/12位数据按实机协议对称量程映射到rad、rad/s、N·m；scale_valid为换算有效性。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef DM_FEEDBACK_H
 #define DM_FEEDBACK_H
 

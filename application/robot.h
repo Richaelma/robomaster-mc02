@@ -1,3 +1,12 @@
+/**
+ * @file robot.h
+ * @brief RobotInit和RobotTask的整车应用入口声明。
+ * @details
+ * RobotInit在调度器启动前调用，RobotTask由5 ms应用任务调用；不在这里配置设备协议。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef ROBOT_H
 #define ROBOT_H
 

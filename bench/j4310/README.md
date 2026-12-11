@@ -1,3 +1,8 @@
+<!-- @file README.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # J4310 单电机 CAN 反馈监听
 
 台架镜像用于查看独立 CAN3 总线上的达妙 J4310 反馈。STM32 的 FDCAN3 工作在静默监听模式，TX 缓冲区和 FIFO 均为零，PD12 接收 CAN3，PD13 作为普通 GPIO 保持隐性高电平。镜像从自己的 `main` 进入，链接范围为 STM32 HAL、CMSIS 和纯反馈解码器。 [MC02 资源表](../../.Doc/MC02_RESOURCE_MAP.md) · [入口源码](j4310_bench_main.c)

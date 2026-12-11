@@ -1,3 +1,8 @@
+<!-- @file SYSTEM_ARCHITECTURE.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # GHOST-MANTA 整车底层平台 V1.0
 
 开发基线为 `review/hardware-adaptation` 的 `4e6ee39`，该提交领先 `main` 的 `7e3005b`。继续使用跃鹿的 BSP、设备实例、Message Center、Daemon、PID 和 Quaternion EKF。仓库新增内容围绕当前单 MC02 整车集成，公共接口保留已有宏名和主要调用方式。

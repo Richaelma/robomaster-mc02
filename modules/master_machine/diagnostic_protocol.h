@@ -1,3 +1,12 @@
+/**
+ * @file diagnostic_protocol.h
+ * @brief USB诊断v1字段、有效位及固定帧大小。
+ * @details
+ * 字段保存诊断计数和状态，不承载执行器目标；字节布局见.Doc/COMMUNICATION_PROTOCOLS.md。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef DIAGNOSTIC_PROTOCOL_H
 #define DIAGNOSTIC_PROTOCOL_H
 

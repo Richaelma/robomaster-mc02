@@ -1,14 +1,19 @@
 /**
  ******************************************************************************
- * @file    kalman filter.h
+ * @file    kalman_filter.h
  * @author  Wang Hongxi
  * @version V1.2.2
  * @date    2022/1/8
- * @brief
+ * @brief 通用Kalman状态、矩阵和回调接口。
  ******************************************************************************
  * @attention
  *
  ******************************************************************************
+ * @details
+ * 当前INS使用固定维度的四元数EKF，其他保留接口不等于已接入新的整车算法。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #ifndef __KALMAN_FILTER_H
 #define __KALMAN_FILTER_H

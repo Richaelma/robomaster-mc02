@@ -1,3 +1,8 @@
+<!-- @file DEVELOPMENT_ROADMAP.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 实物联调与开发顺序
 
 软件构建和离线回归状态见 [TEST_REPORT](TEST_REPORT.md)，配置及入口见 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md)。

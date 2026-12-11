@@ -1,12 +1,17 @@
 /**
  * @file motor_def.h
  * @author neozng
- * @brief  电机通用的数据结构定义
+ * @brief  保留的电机类型、闭环选择和PID初始化配置。
  * @version beta
  * @date 2022-11-01
  *
  * @copyright Copyright (c) 2022 HNU YueLu EC all rights reserved
  *
+ * @details
+ * 通用DJI接口使用这些类型；MG/DM保留各自协议内部结构，不强制复用三环布局。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 
 #ifndef MOTOR_DEF_H

@@ -1,3 +1,12 @@
+/**
+ * @file BMI088driver.h
+ * @brief BMI088数据结构、寄存器采样与显式静态标定接口。
+ * @details
+ * BMI088_Read更新完整样本及时间，调用者检查返回值；配置参数见imu_config.h。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef BMI088DRIVER_H
 #define BMI088DRIVER_H
 
@@ -34,12 +43,12 @@
 /* IMU数据结构体 */
 typedef struct
 {
-    float Accel[3];
+    float Accel[3]; // 传感器坐标加速度m/s²，安装旋转由INS完成。
 
-    float Gyro[3];
+    float Gyro[3]; // 传感器坐标角速度rad/s，有效配置零偏在这里扣除。
 
     float TempWhenCali;
-    float Temperature;
+    float Temperature; // 摄氏度，来自加速度计温度寄存器。
 
     float AccelScale;
     float GyroOffset[3];
@@ -107,7 +116,7 @@ extern uint8_t bmi088_gyro_init(void);
  * @param bmi088 传入BMI088实例(结构体)
  */
 extern uint8_t BMI088_Read(IMU_Data_t *bmi088);
-/* Run explicitly with the robot stationary. Never runs during normal INS startup. */
+/* 仅在本车静止时显式标定，常规INS启动不自动执行。 */
 uint8_t BMI088CalibrateGyro(uint16_t samples);
 
 #endif

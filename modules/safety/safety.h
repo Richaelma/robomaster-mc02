@@ -1,3 +1,12 @@
+/**
+ * @file safety.h
+ * @brief 系统故障位和底盘联锁状态接口。
+ * @details
+ * SafetySystemReady只检查critical_faults，不等同于底盘/云台/发射已允许运动。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #pragma once
 
 #include <stdbool.h>
@@ -15,10 +24,10 @@ enum
 
 typedef struct
 {
-    uint32_t critical_faults;
+    uint32_t critical_faults; // 系统严重故障锁存位，正常清除需复位。
     uint8_t wheel_online_mask;
-    bool wheel_fault_latched;
-    bool chassis_enabled;
+    bool wheel_fault_latched; // 底盘四轮整体故障，健康且明确人工停止回中才解除。
+    bool chassis_enabled; // 底盘最终应用许可，不用于授权CAN2/CAN3。
 } SafetyStatus;
 
 extern volatile SafetyStatus mc02_safety;

@@ -1,3 +1,12 @@
+/**
+ * @file omni_kinematics.h
+ * @brief 四全向轮几何、投影与正逆运动学接口。
+ * @details
+ * 输入轮端几何及转子/轮端比；轮位顺序为LF/RF/LB/RB，电机正反向由应用另行处理。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef CHASSIS_OMNI_KINEMATICS_H
 #define CHASSIS_OMNI_KINEMATICS_H
 

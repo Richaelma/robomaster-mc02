@@ -1,3 +1,12 @@
+/**
+ * @file lk_feedback.h
+ * @brief MG状态、电机角度及原始模组值的版本化数据结构。
+ * @details
+ * 速度为电机侧deg/s；0x92为S56电机侧0.01deg，0x90字段随版本变化，不冒充两物理传感器。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef LK_FEEDBACK_H
 #define LK_FEEDBACK_H
 
@@ -24,7 +33,7 @@ typedef struct
     uint32_t timestamp_ms;
     int8_t temperature_c;
     int16_t torque_current_raw; // Current scale depends on the actual driver/firmware.
-    int16_t speed_deg_s;
+    int16_t speed_deg_s; // 电机侧机械deg/s，不能按RPM解释。
     uint16_t encoder_raw; // 位宽随型号和固件变化，保留原始读数
 } LKMGStatus2;
 
@@ -43,7 +52,7 @@ typedef struct
 {
     uint32_t frames;
     uint32_t timestamp_ms;
-    int64_t angle_centideg; // Sign-extended 56-bit motor angle from 0x92.
+    int64_t angle_centideg; // 0x92电机侧S56，按bit55符号扩展；单位0.01deg。
 } LKMGMultiAngle;
 
 typedef struct
@@ -60,7 +69,7 @@ typedef struct
     LKMGEncoder encoder;
     LKMGMultiAngle multi_angle;
     LKMGSingleAngle single_angle;
-    bool dual_encoder_valid; // Independent motor/output encoder mapping remains unverified.
+    bool dual_encoder_valid; // 独立电机端/输出端实时CAN映射未确认，保持false。
     uint32_t ambiguous_frames;
     uint32_t ignored_frames;
 } LKMGFeedback;
@@ -80,8 +89,7 @@ typedef enum
 LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *data,
                                       size_t length, uint32_t timestamp_ms);
 
-// Active, single-master link: zero-valued replies are valid. V236/V240 0x90 and
-// 0x9A have incompatible layouts, so the protocol version must be explicit.
+// 明确版本的单主控链路中零物理量回包合法；V236/V240的90、9A布局不兼容，必须显式选版。
 LKMGFeedbackResult LKMGFeedbackDecodeVersion(LKMGFeedback *feedback, const uint8_t *data,
                                              size_t length, uint32_t timestamp_ms,
                                              uint16_t protocol_version);

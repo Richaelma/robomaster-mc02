@@ -5,11 +5,18 @@
  * @author  annotation and modificaiton by neozng
  * @version V2.0.0
  * @date    2022/2/23
- * @brief
+ * @brief BMI088采样、安装校正、四元数EKF及一致快照发布。
  ******************************************************************************
  * @attention
  *
  ******************************************************************************
+ * @details
+ * StartINS首次调用INS_Init，随后以1 ms目标调用INS_Task；传入EKF的dt为DWT实测秒。
+ * 安装未确认时保持传感器诊断，确认后Gyro/Accel转到云台刚体坐标；q表示测量坐标→重力参考。
+ * Gimbal取标准ZYX rad，旧SeaSky使用历史Pitch=X/Roll=Y的度制，二者不可混用。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #include "ins_task.h"
 #include "BMI088driver.h"
@@ -42,6 +49,10 @@ static void Publish(void)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 原子复制最近INS结果，并检查调用时间下的样本年龄。
+ * @note Gimbal等使用方同步锁住now与快照，避免跨tick发布的新样本被无符号年龄误判；还要检查安装/零偏确认。
+ */
 bool INSReadSnapshot(INS_Snapshot *snapshot, uint32_t now_ms)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -53,6 +64,10 @@ bool INSReadSnapshot(INS_Snapshot *snapshot, uint32_t now_ms)
     return snapshot->valid != 0u;
 }
 
+/**
+ * @brief 安装确认后，将传感器gyro/accel旋转到云台刚体坐标。
+ * @note sensor_to_gimbal是源→目标的单位四元数，未确认时保持原传感器坐标诊断。
+ */
 static void CorrectInstallation(float gyro[3], float accel[3])
 {
     if (current.installation_confirmed)
@@ -76,6 +91,10 @@ static void RejectSample(void)
     Publish();
 }
 
+/**
+ * @brief 执行一次BMI088寄存器检查、重力初始化、EKF和可选温控准备。
+ * @note StartINS在调度开始后首次调用；使用已有离线配置，不自动静态零偏标定或重复无限重试。
+ */
 attitude_t *INS_Init(void)
 {
     if (initialization_attempted)
@@ -143,6 +162,10 @@ attitude_t *INS_Init(void)
     return &published.attitude;
 }
 
+/**
+ * @brief 采样、坐标校正、EKF更新及有效快照/遥测姿态发布。
+ * @note INS任务目标1 ms，dt为秒；SPI/数值/dt异常拒绝样本并停止加热，不刷新有效姿态。
+ */
 void INS_Task(void)
 {
     if (!QEKF_INS.Initialized)
@@ -182,11 +205,19 @@ void INS_Task(void)
     VisionSetAltitude(current.attitude.Yaw, current.attitude.Pitch, current.attitude.Roll);
 }
 
+/**
+ * @brief 按q将测量刚体坐标向量正向旋转到参考坐标。
+ * @note q为{w,x,y,z}；安装确认后刚体是云台，不能默认当成底盘。
+ */
 void BodyFrameToEarthFrame(const float *vecBF, float *vecEF, float *q)
 {
     QuaternionRotate(q, vecBF, vecEF);
 }
 
+/**
+ * @brief 按q共轭将参考坐标向量逆向旋转到测量刚体坐标。
+ * @note 向量物理单位保持不变，q必须与正向变换使用同一源/目标约定。
+ */
 void EarthFrameToBodyFrame(const float *vecEF, float *vecBF, float *q)
 {
     QuaternionInverseRotate(q, vecEF, vecBF);

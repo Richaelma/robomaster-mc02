@@ -1,3 +1,12 @@
+/**
+ * @file bsp_can.h
+ * @brief CAN实例、登记配置及总线诊断接口。
+ * @details
+ * 当前H723使用FDCAN外设发送经典标准帧；tx/rx_buff是8字节，回调在接收ISR执行。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef BSP_CAN_H
 #define BSP_CAN_H
 
@@ -113,7 +122,7 @@ typedef struct
 
 extern volatile CANBusDiagnostics mc02_can_diagnostics[DEVICE_CAN_CNT];
 void CANServiceInit(void);
-/* Call every 10 ms. Recovery never clears the application motion fault latch. */
+/* Safety每10 ms调用，恢复总线不会清除应用运动故障锁存。 */
 void CANServiceTask(void);
 
 /**
@@ -130,7 +139,7 @@ void CANSetDLC(CANInstance *_instance, uint8_t length);
  * 
  * @attention 超时时间不应该超过调用此函数的任务的周期,否则会导致任务阻塞
  * 
- * @param timeout 超时时间,单位为ms;后续改为us,获得更精确的控制
+ * @param timeout 等待上限ms；0仅尝试一次，不能解释为us
  * @param _instance* can instance owned by module
  */
 // timeout 单位 ms。传 0 仅尝试一次入队，不等待。

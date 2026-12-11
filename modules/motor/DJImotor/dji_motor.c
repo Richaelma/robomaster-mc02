@@ -1,3 +1,14 @@
+/**
+ * @file dji_motor.c
+ * @brief 保留跃鹿DJI接口，适配P630反馈与受保护速度控制。
+ * @details
+ * 底盘四轮同组联锁，摩擦轮逐槽独立启停；控制实例和只收实例均为静态存储。
+ * P630依据NJUPT 630固定提交9178e8f的app_custom_can_dji.c研究协议，未移植GPL实现。
+ * 反馈转子RPM转换deg/s，MCU速度PID输出电流计数；CAN字段和许可记录见.Doc/UPSTREAM_REFERENCES.md。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "dji_motor.h"
 #include "general_def.h"
 #include "bsp_dwt.h"
@@ -8,7 +19,7 @@
 #include "../../../config/motor_config.h"
 
 static uint8_t idx = 0; // register idx,是该文件的全局电机索引,在注册时使用
-/* DJI电机的实例,此处仅保存指针,内存的分配将通过电机实例初始化时通过malloc()进行 */
+/* 主动和只收实例分别保存在静态池，登记后地址稳定，运行期不分配内存。 */
 static DJIMotorInstance motor_storage[DJI_MOTOR_CNT];
 static DJIMotorInstance feedback_storage[DJI_MOTOR_CNT];
 static uint8_t feedback_count;
@@ -54,14 +65,15 @@ static CANInstance sender_assignment[6] = {
 #endif
 
 /**
- * @brief 6个用于确认是否有电机注册到sender_assignment中的标志位,防止发送空帧,此变量将在DJIMotorControl()使用
+ * @brief 与发送组一一对应的启用标志，确认是否有主动电机登记,防止发送空帧,此变量将在DJIMotorControl()使用
  *        flag的初始化在 MotorSenderGrouping()中进行
  */
 static uint8_t sender_enable_flag[9] = {0};
 
 /**
- * @brief 根据电调/拨码开关上的ID,根据说明书的默认id分配方式计算发送ID和接收ID,
+ * @brief 按总线、类型和节点ID计算反馈ID及四槽电流发送组。
  *        并对电机进行分组以便处理多电机控制命令
+ * @note P630/M3508 ID1..4→0x200，5..8→0x1FF，RX=0x200+ID；组内槽为(ID-1)%4。
  */
 static bool MotorSenderGrouping(DJIMotorInstance *motor, CAN_Init_Config_s *config)
 {
@@ -84,9 +96,11 @@ static bool MotorSenderGrouping(DJIMotorInstance *motor, CAN_Init_Config_s *conf
 
 /**
  * @todo  是否可以简化多圈角度的计算？
- * @brief 根据返回的can_instance对反馈报文进行解析
+ * @brief 在CAN中断解析P630/M3508反馈，滤波并发布MotorManager。
  *
  * @param _instance 收到数据的instance,通过遍历与所有电机进行对比以选择正确的实例
+ * @note P630依据9178e8f：D0..1 U16角度8192格，D2..3 S16机械RPM，D4..5 S16电流计数，均大端；
+ * D6 S8为电机/电调较高温度°C，D7故障码。电流20/16384 A每计数，位置有效还需编码器确认。
  */
 static void DecodeDJIMotor(CANInstance *_instance)
 {
@@ -170,6 +184,10 @@ static void DJIMotorLostCallback(void *motor_ptr)
 }
 
 // 电机初始化,返回一个电机实例
+/**
+ * @brief 从静态池登记DJI主动实例与接收回调，初态停止。
+ * @note 启动期调用；CANInstance.id关联该电机，发送组只用于TX无需额外注册RX。
+ */
 static DJIMotorInstance *InitMotor(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms, uint8_t p630_feedback, uint8_t group_interlock)
@@ -228,6 +246,10 @@ DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config)
     return InitMotor(config, 0, 0, 0, 0, 0);
 }
 
+/**
+ * @brief 建立带反馈/命令期限与电流上限的M3508速度实例。
+ * @note 底盘group_interlock=1，摩擦轮=0；PID输入deg/s，输出有符号电流原始计数。
+ */
 static DJIMotorInstance *InitProtectedSpeedMotor(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms, uint8_t p630_feedback, uint8_t group_interlock)
@@ -248,6 +270,10 @@ DJIMotorInstance *DJIMotorInitWheel(
     return InitProtectedSpeedMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, 0, 1);
 }
 
+/**
+ * @brief 登记P630底盘轮，保留四轮同组联锁。
+ * @note ChassisInit一次调用，实物参数已由应用校验；反馈故障字节按P630解释。
+ */
 DJIMotorInstance *DJIMotorInitP630Wheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms)
@@ -255,6 +281,10 @@ DJIMotorInstance *DJIMotorInitP630Wheel(
     return InitProtectedSpeedMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, 1, 1);
 }
 
+/**
+ * @brief 登记P630独立速度实例，停止只清自身槽位。
+ * @note ShootInit调用；允许ID1..8，不把单路摩擦轮停止扩大为整组停止。
+ */
 DJIMotorInstance *DJIMotorInitP630Speed(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms)
@@ -262,6 +292,10 @@ DJIMotorInstance *DJIMotorInitP630Speed(
     return InitProtectedSpeedMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, 1, 0);
 }
 
+/**
+ * @brief 只登记P630接收实例，不加入控制或电流发送表。
+ * @note 只收构建启动期调用；适用于逐ID核对，不能视为主动控制已配置。
+ */
 DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t timeout_ms)
 {
     if (feedback_count >= DJI_MOTOR_CNT || timeout_ms == 0)
@@ -362,6 +396,10 @@ static uint8_t WheelIsInhibited(DJIMotorInstance *motor)
     return motor->drive_fault;
 }
 
+/**
+ * @brief 入队前复核停止、反馈、命令、总线和重新使能状态。
+ * @note Motor任务；校验到CANTransmit(timeout0)保持短临界区，四轮归零整组、摩擦轮按槽清零。
+ */
 static void QueueWheelGroup(uint8_t group)
 {
     CANInstance *sender = &sender_assignment[group];
@@ -415,6 +453,10 @@ static void QueueWheelGroup(uint8_t group)
 }
 
 // 为所有电机实例计算三环PID,发送控制报文
+/**
+ * @brief 执行当前实例闭环并打包各启用组的电流帧。
+ * @note Motor任务目标1 ms；每槽两个字节S16大端，应用方向先作用于参考；P630在电调内闭电流环。
+ */
 void DJIMotorControl()
 {
     // 直接保存一次指针引用从而减小访存的开销,同样可以提高可读性
@@ -513,8 +555,8 @@ void DJIMotorControl()
         set = (int16_t)pid_ref;
 
         // 分组填入发送数据
-        sender_assignment[group].tx_buff[2 * num] = (uint8_t)(set >> 8);         // 低八位
-        sender_assignment[group].tx_buff[2 * num + 1] = (uint8_t)(set & 0x00ff); // 高八位
+        sender_assignment[group].tx_buff[2 * num] = (uint8_t)(set >> 8);         // 高八位
+        sender_assignment[group].tx_buff[2 * num + 1] = (uint8_t)(set & 0x00ff); // 低八位
 
         // 若该电机处于停止状态,直接将buff置零
         if (motor->stop_flag == MOTOR_STOP)
@@ -538,6 +580,10 @@ void DJIMotorControl()
     }
 }
 
+/**
+ * @brief 停止全部已登记主动实例并立即尝试发送零电流组帧。
+ * @note 系统急停路径调用；不等待总线发送完成，不保证机械即时停止。
+ */
 void DJIMotorEmergencyStop(void)
 {
     for (unsigned i = 0; i < idx; ++i)

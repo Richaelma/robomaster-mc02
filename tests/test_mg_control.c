@@ -1,3 +1,12 @@
+/**
+ * @file test_mg_control.c
+ * @brief MG V236/V240主动帧、物理单位、启动和停止回归。
+ * @details
+ * 由tests/run_offline_tests.py选择编译执行，合成物理参数只在fixtures/；通过不代表实车已验收。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "mg_motor.h"
 #include "fixtures/mg_control_profile.h"
 

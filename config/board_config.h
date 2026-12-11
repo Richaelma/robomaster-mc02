@@ -1,12 +1,23 @@
+/**
+ * @file board_config.h
+ * @brief 冻结的MC02总线与外设句柄分配。
+ * @details
+ * 管理四轮、摩擦轮、MG、云台、裁判及人工输入的接口，不管理电机标定。
+ * 接口来自已确认的整车方案，修改前核对原理图和线束，不因业务需要随意换口。
+ * 句柄只选择外设；实际输出还受motor_config.h确认门和显式命令控制。修改后重新编译。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #pragma once
 
 // 已确认的单 MC02 资源。CAN2/CAN3主动输出需配置确认与显式命令。
-#define MC02_CHASSIS_CAN_HANDLE (&hcan1) // CAN1：四轮 M3508 + P630
-#define MC02_FRICTION_CAN_HANDLE (&hcan2) // CAN2：两个无减速箱 M3508 + P630
-#define MC02_MG_CAN_HANDLE (&hcan2) // CAN2：MG4005E-i10 V3 CAN 版
-#define MC02_GIMBAL_CAN_HANDLE (&hcan3) // CAN3：Yaw / Pitch，J4310-2EC
-#define MC02_REFEREE_UART (&huart1)
-#define MC02_VTM_UART (&huart10)
-#define MC02_DBUS_UART (&huart5)
+#define MC02_CHASSIS_CAN_HANDLE (&hcan1) // CAN1四轮P630；冻结资源，勿改为其他总线。
+#define MC02_FRICTION_CAN_HANDLE (&hcan2) // CAN2左右直驱M3508/P630；与MG共享总线。
+#define MC02_MG_CAN_HANDLE (&hcan2) // CAN2单个MG4005E-i10双编码器CAN版。
+#define MC02_GIMBAL_CAN_HANDLE (&hcan3) // CAN3两台J4310-2EC，Yaw/Pitch由各自ID区分。
+#define MC02_REFEREE_UART (&huart1) // USART1裁判接收；波特率/帧格式由Cube配置。
+#define MC02_VTM_UART (&huart10) // USART10图传人工输入，构建时与DBUS二选一。
+#define MC02_DBUS_UART (&huart5) // UART5 DBUS人工输入，使用对应接收机帧格式。
 // RS485 两路均为通用备用，当前不绑定电机。
 // USB CDC：NUC；SPI：板载 BMI088；SWD：DAPLink / Ozone。

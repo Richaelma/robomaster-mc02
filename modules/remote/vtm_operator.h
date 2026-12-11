@@ -1,3 +1,12 @@
+/**
+ * @file vtm_operator.h
+ * @brief VTM人工输入的模式、按键、回中及epoch接口。
+ * @details
+ * C停止、N运行、S禁用；模式本身不直接使能电机，最终还要人工状态机和设备联锁。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef VTM_OPERATOR_H
 #define VTM_OPERATOR_H
 

@@ -1,3 +1,13 @@
+/**
+ * @file motor_task.c
+ * @brief 只收设备登记、统一Motor更新与跨协议急停。
+ * @details
+ * RobotInit登记可选只收设备；Motor任务1 ms调用主动驱动，Safety 10 ms更新表的在线状态。
+ * CAN2/CAN3主动输出由各PROFILE确认门选择；Emergency覆盖全部已接入主动设备。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "motor_task.h"
 #include "dji_motor.h"
 #include "motor_manager.h"
@@ -21,6 +31,10 @@ static const DmFeedbackConfig dm_config[2] = {
 };
 static uint32_t dm_rejected[2], dm_ambiguous[2];
 
+/**
+ * @brief 只收模式解码两轴J4310候选帧并发布通用反馈。
+ * @note CAN ISR调用；量程未知时仅标记温度/故障有效，不使能电机。
+ */
 static void ReceiveDMFeedback(CANInstance *can)
 {
     const unsigned axis = can->id == &dm_config[0] ? 0 : 1;
@@ -53,6 +67,10 @@ static void ReceiveDMFeedback(CANInstance *can)
 }
 #endif
 
+/**
+ * @brief 检查静态设备身份，按只收开关登记CAN2/CAN3过滤器。
+ * @note RobotInit调用一次；主动应用自行登记，配置互斥避免同一反馈ID重复注册。
+ */
 void MotorFeedbackInit(void)
 {
     if (!MotorManagerConfigValid())
@@ -97,6 +115,10 @@ void MotorFeedbackInit(void)
 #endif
 }
 
+/**
+ * @brief 刷新九个槽位的在线显示，不改变执行器许可。
+ * @note Safety任务10 ms；四轮用底盘时效，其余用ACTUATOR_FEEDBACK_TIMEOUT。
+ */
 void MotorFeedbackTask(void)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -108,6 +130,10 @@ void MotorFeedbackTask(void)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 在一个Motor周期执行P630、可选MG及可选J4310驱动。
+ * @note 目标1 ms；MG内部按CONTROL_PERIOD_MS分频，应用目标在5 ms Robot周期计算。
+ */
 void MotorControlTask(void)
 {
     DJIMotorControl();
@@ -119,6 +145,10 @@ void MotorControlTask(void)
 #endif
 }
 
+/**
+ * @brief 尽力提交P630零电流、MG81及DM FD，并保持停止请求。
+ * @note watchdog/fatal调用；timeout0不等待，总线不可用时须依赖电机自身通信超时。
+ */
 void MotorEmergencyStop(void)
 {
     DJIMotorEmergencyStop();

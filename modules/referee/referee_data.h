@@ -1,3 +1,12 @@
+/**
+ * @file referee_data.h
+ * @brief 裁判业务快照、有效位和显式赛季布局接口。
+ * @details
+ * 数值附接收时间，应用读取时须检查各类有效位；长度/版本以官方资料核对。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef REFEREE_DATA_H
 #define REFEREE_DATA_H
 

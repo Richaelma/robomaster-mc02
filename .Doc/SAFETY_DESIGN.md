@@ -1,3 +1,8 @@
+<!-- @file SAFETY_DESIGN.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 安全联锁与故障处理
 
 系统启动时四轮故障锁存，实物参数未确认时不注册底盘控制实例。`modules/safety` 独立保存 `mc02_safety`，底盘应用提交四轮健康和明确的人工停止请求，电机任务在每次组帧前复核反馈、参考期限及系统故障。

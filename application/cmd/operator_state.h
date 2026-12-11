@@ -1,3 +1,12 @@
+/**
+ * @file operator_state.h
+ * @brief 人工输入的停止回中、来源代次与运动归一化。
+ * @details
+ * 纯计算接口由RobotCMD调用，输入是已解析的人工样本；不访问串口或直接驱动电机。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef MC02_OPERATOR_STATE_H
 #define MC02_OPERATOR_STATE_H
 

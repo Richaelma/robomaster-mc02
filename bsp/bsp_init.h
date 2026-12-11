@@ -1,3 +1,12 @@
+/**
+ * @file bsp_init.h
+ * @brief BSP统一启动入口，仅初始化DWT与日志。
+ * @details
+ * RobotInit在调度器启动前调用；CAN/UART等实例型外设由设备登记时初始化。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef BSP_INIT_h
 #define BSP_INIT_h
 
@@ -7,7 +16,7 @@
 
 /**
  * @brief bsp层初始化统一入口,这里仅初始化必须的bsp组件,其他组件的初始化在各自的模块中进行
- *        需在实时系统启动前调用,目前由RobotoInit()调用
+ *        需在实时系统启动前调用,目前由RobotInit()调用
  * 
  * @note 其他实例型的外设如CAN和串口会在注册实例的时候自动初始化,不注册不初始化
   */

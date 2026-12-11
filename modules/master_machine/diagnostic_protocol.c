@@ -1,3 +1,12 @@
+/**
+ * @file diagnostic_protocol.c
+ * @brief 独立MC02诊断v1帧的显式小端编解码。
+ * @details
+ * 固定42字节：MC02标识/版本/长度、32字节U32载荷及CRC16；与SeaSky姿态帧独立。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "diagnostic_protocol.h"
 
 #include <string.h>

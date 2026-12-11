@@ -1,3 +1,13 @@
+/**
+ * @file motor_manager.c
+ * @brief 静态九槽电机身份表与统一反馈发布。
+ * @details
+ * 配置编译生成身份，驱动在CAN回调中发布SI字段、原始帧和接收时间。
+ * 本表不分配驱动实例、不执行PID、不授权运动；完整输出许可由应用与驱动判断。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "motor_manager.h"
 #include "../../config/motor_config.h"
 
@@ -34,6 +44,10 @@ MotorDeviceStatus mc02_motors[MOTOR_DEVICE_COUNT] = {
                         MOTOR_VALID_TEMPERATURE | MOTOR_VALID_FAULT},
 };
 
+/**
+ * @brief 检查已配置同总线设备的反馈ID与同协议节点身份冲突。
+ * @note 启动期调用；未知ID不参与比较，检查通过不代表PID/机械参数已确认。
+ */
 bool MotorManagerConfigValid(void)
 {
     for (unsigned i = 0; i < MOTOR_DEVICE_COUNT; ++i)
@@ -47,6 +61,10 @@ bool MotorManagerConfigValid(void)
     return true;
 }
 
+/**
+ * @brief 按总线号和反馈ID更新固定设备槽位并增加帧数。
+ * @note 通常在CAN ISR调用；调用方保护整份结构，保存的是接收事实，不授予输出许可。
+ */
 void MotorManagerPublish(uint8_t bus, uint16_t feedback_id, const MotorFeedback *feedback)
 {
     for (unsigned i = 0; i < MOTOR_DEVICE_COUNT; ++i)
@@ -62,6 +80,10 @@ void MotorManagerPublish(uint8_t bus, uint16_t feedback_id, const MotorFeedback 
     }
 }
 
+/**
+ * @brief 复制设备状态并按调用方期限计算在线和返回有效位。
+ * @note MCU读者同步锁定now与数据；过期只清返回副本valid，不销毁原始诊断数据。
+ */
 MotorDeviceStatus MotorManagerRead(MotorDevice index, uint32_t now_ms, uint32_t timeout_ms)
 {
     MotorDeviceStatus result = mc02_motors[index];

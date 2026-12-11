@@ -7,6 +7,13 @@
  *
  * @copyright Copyright (c) HNU YueLu EC 2022 all rights reserved
  *
+  * @brief 整车集中配置入口及底盘应用消息类型。
+ * @details
+ * 车体x向前/y向左，平移mm/s、逆时针角速度rad/s。
+ * Chassis命令按值经MessageCenter传递；不把该结构当作USB/CAN线格式。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #ifndef ROBOT_DEF_H
 #define ROBOT_DEF_H
@@ -28,11 +35,11 @@ typedef enum
 // Message Center 在同一 MCU 上传递车体坐标下的命令。
 typedef struct
 {
-    float vx; // 前向，mm/s
-    float vy; // 左向，mm/s
-    float wz; // 俯视逆时针，rad/s
-    chassis_mode_e chassis_mode;
-    uint8_t drive_enabled;
+    float vx; // 车体向前速度mm/s，当前为人工目标。
+    float vy; // 车体向左速度mm/s。
+    float wz; // 俯视逆时针角速度rad/s，不使用云台IMU航向。
+    chassis_mode_e chassis_mode; // ZERO_FORCE停止，NO_FOLLOW按车体速度手操。
+    uint8_t drive_enabled; // 人工已完成停止回中与运行确认；驱动仍须通过安全联锁。
     uint8_t wheel_fault_clear; // 在线手操明确选择停止且输入回中
 } Chassis_Ctrl_Cmd_s;
 

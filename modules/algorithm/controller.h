@@ -4,11 +4,17 @@
  * @author  Wang Hongxi
  * @version V1.1.3
  * @date    2021/7/3
- * @brief
+ * @brief PID增益、可选改进项、动态状态与串级接口。
  ******************************************************************************
  * @attention
  *
  ******************************************************************************
+ * @details
+ * Kp乘误差，Ki乘误差和秒，Kd乘误差变化率；不能跨不同单位的环直接复制增益。
+ * Improve保留上游位定义，是否执行以PIDCalculateWithDt实际分支为准。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #ifndef _CONTROLLER_H
 #define _CONTROLLER_H
@@ -50,10 +56,10 @@ typedef struct
 {
     //---------------------------------- init config block
     // config parameter
-    float Kp;
-    float Ki;
-    float Kd;
-    float MaxOut;
+    float Kp; // 比例增益，输出单位/误差单位。
+    float Ki; // 积分增益，输出单位/(误差单位·s)。
+    float Kd; // 微分增益，输出单位·s/误差单位。
+    float MaxOut; // 输出绝对上限，单位依所属控制环定义。
     float DeadBand;
 
     // improve parameter
@@ -61,8 +67,8 @@ typedef struct
     float IntegralLimit;     // 积分限幅
     float CoefA;             // 变速积分 For Changing Integral
     float CoefB;             // 变速积分 ITerm = Err*((A-abs(err)+B)/A)  when B<|err|<A+B
-    float Output_LPF_RC;     // 输出滤波器 RC = 1/omegac
-    float Derivative_LPF_RC; // 微分滤波器系数
+    float Output_LPF_RC; // 输出低通RC秒，只有对应Improve位启用才使用。
+    float Derivative_LPF_RC; // 微分低通RC秒，不是截止频率Hz。
 
     //-----------------------------------
     // for calculating
@@ -94,10 +100,10 @@ typedef struct
 typedef struct // config parameter
 {
     // basic parameter
-    float Kp;
-    float Ki;
-    float Kd;
-    float MaxOut;   // 输出限幅
+    float Kp; // 比例增益，输出单位/误差单位。
+    float Ki; // 积分增益，输出单位/(误差单位·s)。
+    float Kd; // 微分增益，输出单位·s/误差单位。
+    float MaxOut; // 输出绝对上限，单位依所属控制环定义。
     float DeadBand; // 死区
 
     // improve parameter
@@ -105,13 +111,13 @@ typedef struct // config parameter
     float IntegralLimit; // 积分限幅
     float CoefA;         // AB为变速积分参数,变速积分实际上就引入了积分分离
     float CoefB;         // ITerm = Err*((A-abs(err)+B)/A)  when B<|err|<A+B
-    float Output_LPF_RC; // RC = 1/omegac
-    float Derivative_LPF_RC;
+    float Output_LPF_RC; // 输出低通RC秒，只有对应Improve位启用才使用。
+    float Derivative_LPF_RC; // 微分低通RC秒，不是截止频率Hz。
 } PID_Init_Config_s;
 
 /**
  * @brief 初始化PID实例
- * @todo 待修改为统一的PIDRegister风格
+ * @note 控制器由所属设备保存，初始化复制参数，不分配动态实例。
  * @param pid    PID实例指针
  * @param config PID初始化配置
  */
@@ -130,7 +136,7 @@ void PIDReset(PIDInstance *pid);
  * @return float  PID计算输出
  */
 float PIDCalculate(PIDInstance *pid, float measure, float ref);
-/* Explicit seconds, suitable for PC models and fixed-period control. */
+/* 显式dt秒，适用于云台/温控等控制及主机模型；测量和参考须同单位。 */
 float PIDCalculateWithDt(PIDInstance *pid, float measure, float ref, float dt_s);
 float PIDCascadeCalculateWithDt(PIDInstance *outer, PIDInstance *inner,
                                 float position, float velocity, float reference, float dt_s);

@@ -1,3 +1,8 @@
+<!-- @file RTOS_TASK_DESIGN.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 任务与资源
 
 | 任务 | 目标周期 | CMSIS 优先级 | 栈深度，32 位字 | 工作 |

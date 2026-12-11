@@ -1,3 +1,8 @@
+<!-- @file HARDWARE_COMPATIBILITY.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 硬件兼容性与实物边界
 
 MC02、BMI088、NUC 均在云台，底盘无独立 IMU。云台和底盘经滑环传输电源与 CAN1。接口映射保持任务书冻结方案，具体管脚、IRQ、DMA 与 Message RAM 见 [MC02_RESOURCE_MAP](MC02_RESOURCE_MAP.md)。

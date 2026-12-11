@@ -1,3 +1,8 @@
+<!-- @file UPSTREAM_REFERENCES.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 上游与协议依据
 
 记录时间为 2026-12-12。本次以 `review/hardware-adaptation` 的 `4e6ee39` 为工程基线，增量修改既有跃鹿代码。固定提交来自本地 Git 对象或远端 `git ls-remote`，原始代表文件通过本地读取及固定提交 `git show` 核对。参考仓库的临时克隆位于系统临时目录，原始 `D:/RoboMaster` 资料保持原样。

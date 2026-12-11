@@ -1,3 +1,12 @@
+/**
+ * @file j4310_bench_main.c
+ * @brief 独立J4310经典CAN只收诊断入口。
+ * @details
+ * 独立BENCH=j4310构建，不链接整车控制任务；身份/量程须读回，不发送FC、FD、FE或运动目标。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "stm32h7xx_hal.h"
 #include "dm_feedback.h"
 

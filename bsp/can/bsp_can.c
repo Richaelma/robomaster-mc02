@@ -1,3 +1,13 @@
+/**
+ * @file bsp_can.c
+ * @brief MC02三路经典CAN静态登记、FIFO分发与bus-off服务。
+ * @details
+ * 模块启动期登记句柄/ID/回调，ISR清空FIFO并分发，Safety 10 ms执行恢复。
+ * HAL原始DLC处理与当前库版本匹配；更换HAL需重新核对，应用运动故障不由恢复服务清除。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 /* Based on the YueLu CAN service. MC02 uses classic CAN on all three buses. */
 #include "bsp_can.h"
 #include "bsp_dwt.h"
@@ -19,6 +29,10 @@ static int BusIndex(FDCAN_HandleTypeDef *handle)
     return -1;
 }
 
+/**
+ * @brief 首次登记时启动三路CAN服务和通知。
+ * @note 已完成Cube外设初始化后调用，采用经典帧/标准ID/远程帧拒绝，不改变物理总线分配。
+ */
 void CANServiceInit(void)
 {
     if (service_initialized)
@@ -44,6 +58,10 @@ void CANServiceInit(void)
     }
 }
 
+/**
+ * @brief 从静态池登记一个句柄/反馈ID过滤器与模块回调。
+ * @note 启动期调用；同总线rx_id不能重复，实例地址长期有效；tx_id奇偶只选择FIFO，非总线仲裁优先级。
+ */
 CANInstance *CANRegister(CAN_Init_Config_s *config)
 {
     int bus = BusIndex(config->can_handle);
@@ -99,6 +117,10 @@ CANInstance *CANRegister(CAN_Init_Config_s *config)
     return instance;
 }
 
+/**
+ * @brief 把实例tx_buff按当前头配置提交到HAL发送FIFO。
+ * @note timeout单位ms，0只尝试一次、不等待；控制驱动在短锁内用0，成功只表示入队而非电机收到。
+ */
 uint8_t CANTransmit(CANInstance *instance, float timeout)
 {
     int bus = BusIndex(instance->can_handle);
@@ -135,6 +157,10 @@ void CANSetDLC(CANInstance *instance, uint8_t length)
     instance->txconf.DataLength = DLC_LookUp_Table[length];
 }
 
+/**
+ * @brief 在IRQ内清空指定FIFO并按句柄/标准ID分发完整帧。
+ * @note HAL可先复制完整DLC，因此本地64 B承接后才拒绝超8 B/非标准/远程帧；驱动回调不可阻塞。
+ */
 static void ReceiveFIFO(FDCAN_HandleTypeDef *can, uint32_t fifo)
 {
     volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[BusIndex(can)];
@@ -170,6 +196,10 @@ static void ReceiveFIFO(FDCAN_HandleTypeDef *can, uint32_t fifo)
     }
 }
 
+/**
+ * @brief 记录FIFO0丢帧并处理待接收数据。
+ * @note HAL中断入口，业务解析由注册回调执行，不在这里运行应用闭环。
+ */
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
     if (interrupts & FDCAN_IT_RX_FIFO0_MESSAGE_LOST)
@@ -177,6 +207,10 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
     ReceiveFIFO(can, FDCAN_RX_FIFO0);
 }
 
+/**
+ * @brief 记录FIFO1丢帧并处理待接收数据。
+ * @note 与FIFO0共同覆盖全部已登记实例，过滤器分配在CANRegister。
+ */
 void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
     if (interrupts & FDCAN_IT_RX_FIFO1_MESSAGE_LOST)
@@ -184,6 +218,10 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
     ReceiveFIFO(can, FDCAN_RX_FIFO1);
 }
 
+/**
+ * @brief 在IRQ记录bus-off事件并置恢复请求。
+ * @note 不在ISR阻塞恢复，设备驱动同时观察事件计数以锁存运动故障。
+ */
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
     int bus = BusIndex(can);
@@ -207,6 +245,10 @@ void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef *can)
     ++diagnostics->rx_errors;
 }
 
+/**
+ * @brief 采样硬件错误计数并在请求时取消旧TX、停止/重启总线。
+ * @note Safety任务目标10 ms；恢复不解除应用/电机本地故障，也不自动恢复运动。
+ */
 void CANServiceTask(void)
 {
     for (unsigned i = 0; i < DEVICE_CAN_CNT; ++i)

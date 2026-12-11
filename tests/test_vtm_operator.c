@@ -1,3 +1,12 @@
+/**
+ * @file test_vtm_operator.c
+ * @brief 图传人工输入帧、CRC、模式和时效回归。
+ * @details
+ * 由tests/run_offline_tests.py选择编译执行，合成物理参数只在fixtures/；通过不代表实车已验收。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

@@ -1,3 +1,13 @@
+/**
+ * @file gimbal.c
+ * @brief Yaw/Pitch关节、INS姿态目标与旋转基座补偿。
+ * @details
+ * Robot任务5 ms读取一致快照并执行角度/速度串级PID，Motor任务1 ms发送MIT扭矩。
+ * 关节配置在motor_config.h，安装/零偏在imu_config.h；没有独立底盘IMU。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "gimbal.h"
 #include "robot_def.h"
 #include "dmmotor.h"
@@ -39,6 +49,10 @@ static void ResetControllers(void)
     }
 }
 
+/**
+ * @brief 确认两轴机械/协议配置并登记J4310及串级PID。
+ * @note RobotInit调用一次；PMAX/VMAX是电机反馈域，外传动换算后的关节范围须在其内，注册无TX。
+ */
 void GimbalInit(void)
 {
     if (!MC02_GIMBAL_PROFILE_CONFIRMED || !MC02_CAN3_BITRATE_CONFIRMED)
@@ -88,6 +102,10 @@ void GimbalInit(void)
     mc02_motors[MOTOR_PITCH].isolated = false;
 }
 
+/**
+ * @brief 原子复制上层周期目标并记录接收时间与代次。
+ * @note 内部MCU接口；ZERO立即标记两轴停止，不在Setter中计算PID或重放旧目标。
+ */
 void GimbalSetCommand(const Gimbal_Ctrl_Cmd_s *command)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -103,12 +121,20 @@ void GimbalSetCommand(const Gimbal_Ctrl_Cmd_s *command)
     __set_PRIMASK(mask);
 }
 
+/**
+ * @brief 提交ZERO_FORCE停止请求，保留电机机械零位。
+ * @note 可由上层显式调用；实际FD在Motor更新中非阻塞提交。
+ */
 void GimbalStop(void)
 {
     const Gimbal_Ctrl_Cmd_s stop = {0};
     GimbalSetCommand(&stop);
 }
 
+/**
+ * @brief 同时标记两轴停止，并在应用上下文清理控制器状态。
+ * @note 由GimbalTask调用；成批更新避免Motor在中间只发送一轴新目标。
+ */
 static void StopMotors(void)
 {
     const uint32_t mask = __get_PRIMASK();
@@ -127,7 +153,11 @@ static void StopMotors(void)
     feedback.mode = GIMBAL_ZERO_FORCE;
 }
 
-// Orientation error is expressed in the current corrected IMU rigid-body frame.
+// 姿态误差表示在当前已校正的IMU刚体坐标中，不是未经安装旋转的传感器坐标。
+/**
+ * @brief 求q_current共轭乘q_desired的短弧旋转向量。
+ * @note 四元数把当前刚体向量转到INS参考系；误差向量落在当前刚体坐标，后续投影到关节正轴。
+ */
 static void OrientationError(const float current[4], const float desired[4], float error[3])
 {
     float q[4] = {
@@ -145,6 +175,11 @@ static void OrientationError(const float current[4], const float desired[4], flo
         error[i] = scale*q[i+1];
 }
 
+/**
+ * @brief 读取关节/INS快照，生成关节或姿态目标的MIT扭矩。
+ * @note Robot任务5 ms；时间、命令、电机和INS快照同步复制，PID在锁外计算，最终提交核对代次。
+ * 姿态模式用gyro-J*qdot估计基座角速度；无独立底盘IMU，未确认安装/轴向时禁止该模式。
+ */
 void GimbalTask(void)
 {
     Gimbal_Ctrl_Cmd_s command;
@@ -226,7 +261,7 @@ void GimbalTask(void)
         previous_ms = now;
         return;
     }
-    // Explicit start can solicit disabled-state feedback before the first closed-loop sample.
+    // 显式启动可先请求零扭矩与使能反馈，避免首次无反馈时无法进入闭环。
     if (feedback.joint_valid_mask != 3)
     {
         const DMMITCommand zero = {0};

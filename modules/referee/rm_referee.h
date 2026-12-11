@@ -1,3 +1,12 @@
+/**
+ * @file rm_referee.h
+ * @brief 裁判链路初始化和业务/诊断读取接口。
+ * @details
+ * 运行路径使用referee_data.h的显式赛季布局，旧referee_task/UI仅在reference-check中编译。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef RM_REFEREE_H
 #define RM_REFEREE_H
 

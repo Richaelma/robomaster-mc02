@@ -1,3 +1,8 @@
+<!-- @file CONTROL_ALGORITHMS.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 控制算法与板载 INS
 
 算法沿用跃鹿的 PID、Kalman 和 Quaternion EKF。新增的 `control_math` 只依赖 C 标准库。参数单位与采样周期由调用者明确传入，实车增益集中在 `config/`。测试使用独立的合成对象。

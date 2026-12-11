@@ -4,7 +4,7 @@
  * @author  Wang Hongxi
  * @version V1.2.0
  * @date    2022/3/8
- * @brief   attitude update with gyro bias estimate and chi-square test
+ * @brief   原四元数EKF、陀螺偏置估计及观测有效性处理。
  ******************************************************************************
  * @attention
  * 1st order LPF transfer function:
@@ -13,6 +13,12 @@
  *  as + 1
  * 
  ******************************************************************************
+ * @details
+ * INS传入安装校正后的gyro rad/s、accel m/s²与实测dt秒，输出单位四元数和历史欧拉角。
+ * 加速度提供重力约束，不提供绝对偏航观测；不等于具有独立底盘姿态。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #include "QuaternionEKF.h"
 #include "control_math.h"
@@ -42,12 +48,13 @@ static void IMU_QuaternionEKF_SetH(KalmanFilter_t *kf);
 static void IMU_QuaternionEKF_xhatUpdate(KalmanFilter_t *kf);
 
 /**
- * @brief Quaternion EKF initialization and some reference value
+ * @brief 按初始单位四元数和算法噪声建立现有EKF。
  * @param[in] process_noise1 quaternion process noise    10
  * @param[in] process_noise2 gyro bias process noise     0.001
  * @param[in] measure_noise  accel measure noise         1000000
  * @param[in] lambda         fading coefficient          0.9996
  * @param[in] lpf            lowpass filter coefficient  0
+ * @note INS_Init调用；工作区初始化失败通过状态传播，参考示例噪声不能解释成硬件标定。
  */
 void IMU_QuaternionEKF_Init(float* init_quaternion,float process_noise1, float process_noise2, float measure_noise, float lambda, float lpf)
 {
@@ -106,10 +113,11 @@ void IMU_QuaternionEKF_Init(float* init_quaternion,float process_noise1, float p
 }
 
 /**
- * @brief Quaternion EKF update
+ * @brief 用角速度rad/s、加速度m/s²和dt秒更新四元数。
  * @param[in]       gyro x y z in rad/s
  * @param[in]       accel x y z in m/s²
  * @param[in]       update period in s
+ * @note INS周期调用，量测异常拒绝更新；偏航无独立绝对观测，历史欧拉角为度。
  */
 void IMU_QuaternionEKF_Update(float gx, float gy, float gz, float ax, float ay, float az, float dt)
 {

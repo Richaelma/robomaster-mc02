@@ -2,11 +2,17 @@
  * @file controller.c
  * @author wanghongxi
  * @author modified by neozng
- * @brief  PID控制器定义
+ * @brief  保留原作者的PID控制器及本工程周期/数值适配。
  * @version beta
  * @date 2022-11-01
  *
  * @copyrightCopyright (c) 2022 HNU YueLu EC all rights reserved
+ * @details
+ * PID实例由控制任务拥有；Measure/Ref同单位，输出与MaxOut/IntegralLimit同单位，dt为秒。
+ * P630速度环输出电流计数、云台外环输出rad/s、内环输出输出轴N·m、温控输出compare。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #include "controller.h"
 #include <stddef.h>
@@ -133,6 +139,10 @@ bool PIDConfigurationValid(const PID_Init_Config_s *config)
         isfinite(config->Derivative_LPF_RC) && config->Derivative_LPF_RC >= 0.0f;
 }
 
+/**
+ * @brief 校验并复制PID参数，清动态历史和计时起点。
+ * @note 由所属设备初始化调用；不分配实例，不设置任何机械参数。
+ */
 void PIDInit(PIDInstance *pid, const PID_Init_Config_s *config)
 {
     if (PIDConfigurationValid(config))
@@ -142,6 +152,10 @@ void PIDInit(PIDInstance *pid, const PID_Init_Config_s *config)
     PIDReset(pid);
 }
 
+/**
+ * @brief 保留增益，清积分/微分历史和DWT起点。
+ * @note 控制任务在停止或模式切换时调用，避免重启沿用旧积分；不改变输出授权。
+ */
 void PIDReset(PIDInstance *pid)
 {
     const size_t offset = offsetof(PIDInstance, Measure);
@@ -150,17 +164,23 @@ void PIDReset(PIDInstance *pid)
 }
 
 /**
- * @brief          PID计算
+ * @brief          用DWT实测秒间隔计算一次PID输出。
  * @param[in]      PID结构体
  * @param[in]      测量值
  * @param[in]      期望值
- * @retval         返回空
+ * @retval         控制输出，单位由所属闭环定义
+ * @note P630速度环等使用；Measure/Ref同单位，返回值单位由增益、MaxOut所定义。
  */
 float PIDCalculate(PIDInstance *pid, float measure, float ref)
 {
     return PIDCalculateWithDt(pid, measure, ref, DWT_GetDeltaT(&pid->DWT_CNT));
 }
 
+/**
+ * @brief 以显式dt秒执行位置式PID与已选择的改进分支。
+ * @note Ki累加误差×dt，Kd按秒求变化率；零dt跳过积分增加/微分，非法数值清历史返回0。
+ * 实例由单个控制任务拥有；MaxOut与IntegralLimit都为输出单位，不能直接复制其他物理环的增益。
+ */
 float PIDCalculateWithDt(PIDInstance *pid, float measure, float ref, float elapsed)
 {
     // 堵转检测
@@ -242,6 +262,10 @@ float PIDCalculateWithDt(PIDInstance *pid, float measure, float ref, float elaps
 
     return pid->Output;
 }
+/**
+ * @brief 外环位置误差生成速度参考，再由内环生成控制量。
+ * @note 显式dt秒；外环输出单位必须与内环测量单位一致，各环独立限幅。
+ */
 float PIDCascadeCalculateWithDt(PIDInstance *outer, PIDInstance *inner,
                                 float position, float velocity, float reference, float dt_s)
 {

@@ -1,12 +1,18 @@
 /**
  * @file chassis.c
  * @author NeoZeng neozng@hnu.edu.cn
- * @brief 四普通全向轮底盘，使用车体速度参考。
+ * @brief 普通四全向轮底盘应用与整组联锁。
  *
  * @version 0.1
  * @date 2022-12-04
  *
  * @copyright Copyright (c) 2022
+ * @details
+ * Robot任务5 ms订阅车体mm/s、rad/s参考，运动学输出四轮转子deg/s。
+ * 本文件只提交参考/启停，1 ms Motor任务执行P630速度PID与CAN分组发送。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 
 #include "chassis.h"
@@ -50,6 +56,10 @@ static OmniKinematics wheel_kinematics;
 static DJIMotorInstance *wheel_motors[OMNI_WHEEL_COUNT];
 static bool wheels_configured;
 
+/**
+ * @brief 按本车几何与控制参数登记四个P630速度实例。
+ * @note ChassisInit主动分支调用一次；方向为±1，当前同一电流组要求四个ID为1..4。
+ */
 static bool InitWheels(void)
 {
     static const int ids[OMNI_WHEEL_COUNT] = {
@@ -108,6 +118,10 @@ static bool InitWheels(void)
     return true;
 }
 
+/**
+ * @brief 生成四轮目标并在一个短临界区提交整组启停。
+ * @note Robot任务5 ms；任一轮故障禁止整组，明确人工停止回中才允许解除轮故障。
+ */
 static void UpdateWheelDrive(const Chassis_Ctrl_Cmd_s *command, bool received)
 {
     if (!wheels_configured)
@@ -122,7 +136,7 @@ static void UpdateWheelDrive(const Chassis_Ctrl_Cmd_s *command, bool received)
         command->drive_enabled == 0U && command->chassis_mode == CHASSIS_ZERO_FORCE &&
         command->vx == 0.0f && command->vy == 0.0f && command->wz == 0.0f;
 
-    // Keep the feedback check and all four reference/stop updates together.
+    // 四轮健康判定和参考/停止必须成批提交，防止1 ms Motor任务读取半组更新。
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
 
@@ -156,6 +170,10 @@ static void UpdateWheelDrive(const Chassis_Ctrl_Cmd_s *command, bool received)
 }
 #endif
 
+/**
+ * @brief 选择主动、CAN1只收或禁用模式，并登记应用话题。
+ * @note RobotInit调用一次；只收模式登记ID1..8原始反馈，不加入电流发送组。
+ */
 void ChassisInit(void)
 {
 #if MC02_CHASSIS_PROFILE_CONFIRMED
@@ -176,6 +194,10 @@ void ChassisInit(void)
     chassis_pub = PubRegister("chassis_feed", sizeof(Chassis_Upload_Data_s));
 }
 
+/**
+ * @brief 消费一次底盘命令并发布轮在线和故障状态。
+ * @note Robot任务5 ms；运动学/PID参数来自motor_config.h，CAN发送由Motor任务处理。
+ */
 void ChassisTask(void)
 {
     Chassis_Ctrl_Cmd_s command = {0};

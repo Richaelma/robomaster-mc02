@@ -1,3 +1,8 @@
+<!-- @file MOTOR_FRAMEWORK.md；本项目文档。
+Copyright (c) 2026 Richaelma.
+@last_modified_by Richaelma
+@last_modified 2026-12-12
+适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 电机设备与反馈
 
 `modules/motor/motor_manager.h` 提供固定 9 项设备表 `mc02_motors`。每项包含类型、CAN 总线、设备和反馈 ID、身份是否配置、隔离状态、协议能力、最近帧、时间戳和原始 8 字节。各协议保留自身驱动，统一 Motor 任务调用 DJImotor、MG 与 DM 控制。

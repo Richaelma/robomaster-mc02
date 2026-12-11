@@ -1,11 +1,17 @@
 /**
  * @file master_process.c
  * @author neozng
- * @brief USB CDC attitude telemetry
+ * @brief USB CDC姿态与诊断发送及共享缓冲所有权。
  * @version beta
  * @date 2022-11-03
  * @copyright Copyright (c) 2022
  *
+ * @details
+ * INS提交姿态，Telemetry提交帧；IN完成前静态发送缓存不得覆盖，忙/未枚举时跳过。
+ * 此处无NUC视觉目标到执行器的调用链，旧SeaSky姿态角沿用历史度制字段。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 #include "master_process.h"
 #include "main.h"
@@ -26,6 +32,10 @@ static bool attitude_pending;
 static TickType_t attitude_tick;
 static UsbDiagnostics usb_diagnostics;
 
+/**
+ * @brief 共享静态USB缓冲，只有已枚举且IN空闲时复制并提交。
+ * @note Telemetry上下文，短锁保持缓冲所有权；成功仅表示CDC接受入队。
+ */
 static bool TrySendPacket(const uint8_t *packet, uint16_t size)
 {
     // Both telemetry formats share one USB-owned buffer until IN completion.
@@ -83,6 +93,10 @@ UsbDiagnostics MasterMachineReadUsbDiagnostics(void)
     return snapshot;
 }
 
+/**
+ * @brief 复制旧SeaSky格式的Yaw/Pitch/Roll度值和样本时间。
+ * @note INS调用；非有限值撤销待发状态，坐标依INS安装确认，未确认时仅供诊断。
+ */
 void VisionSetAltitude(float yaw, float pitch, float roll)
 {
     const uint32_t interrupt_mask = __get_PRIMASK();
@@ -100,6 +114,10 @@ void VisionSetAltitude(float yaw, float pitch, float roll)
     __set_PRIMASK(interrupt_mask);
 }
 
+/**
+ * @brief 发送最近未过期姿态，受最小间隔及USB状态限制。
+ * @note Telemetry 10 ms调用；22 B SeaSky 0002包含3个小端float32度值，不是云台控制目标。
+ */
 void VisionSend(void)
 {
     static TickType_t previous_tx;

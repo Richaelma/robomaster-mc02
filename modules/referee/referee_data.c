@@ -1,3 +1,13 @@
+/**
+ * @file referee_data.c
+ * @brief 当前RMUC 2027 V1.0.0业务字段与时效解析。
+ * @details
+ * 按字节偏移解码0201/0202等已实现字段，不使用结构体强转假定布局。
+ * 解析出的功率上限/能量不等于动态功率控制已完成，未知字段保留协议边界。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #include "referee_data.h"
 #include "../../config/communication_config.h"
 

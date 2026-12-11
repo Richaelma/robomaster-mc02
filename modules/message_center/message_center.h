@@ -1,12 +1,18 @@
 /**
  * @file message_center.h
  * @author NeoZeng neozng1@hnu.edu.cn
- * @brief 这是一个伪pubsub机制,仅对应用之间的通信进行了隔离
+ * @brief MCU内部按值发布订阅消息的静态接口。
  * @version 0.1
  * @date 2022-11-30
  *
  * @copyright Copyright (c) 2022
  *
+ * @details
+ * 当前底盘使用chassis_cmd/chassis_feed，Gimbal/Shoot使用Setter复制命令。
+ * 注册在启动期，发布/读取由短IRQ临界区保护，不能把队列长度1当完整历史。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 
 #ifndef PUBSUB_H
@@ -80,7 +86,7 @@ uint8_t SubGetMessage(Subscriber_t *sub, void *data_ptr);
  *
  * @param pub 发布者实例指针
  * @param data_ptr 指向要发布的数据的指针
- * @return uint8_t 新消息成功推送给几个订阅者
+ * @return uint8_t 当前实现固定返回1，不表示订阅者数量
  */
 uint8_t PubPushMessage(Publisher_t *pub, void *data_ptr);
 

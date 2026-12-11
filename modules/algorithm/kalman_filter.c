@@ -1,10 +1,10 @@
 /**
  ******************************************************************************
- * @file    kalman filter.c
+ * @file    kalman_filter.c
  * @author  Wang Hongxi
  * @version V1.2.2
  * @date    2022/1/8
- * @brief   C implementation of kalman filter
+ * @brief   原通用Kalman矩阵实现及初始化存储管理。
  ******************************************************************************
  * @attention
  * 该卡尔曼滤波器可以在传感器采样频率不同的情况下，动态调整矩阵H R和K的维数与数值。
@@ -124,6 +124,12 @@
  *     INS_KF.MeasuredVector[2] = acc.z;
  * }
  ******************************************************************************
+ * @details
+ * 当前由QuaternionEKF调用；初始化建立/复用工作区，正常更新不增加动态分配。
+ * 矩阵维度与状态物理意义由使用者定义，本文件示例数值不是本车标定参数。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
  */
 
 #include "kalman_filter.h"
@@ -133,12 +139,13 @@ uint16_t sizeof_float, sizeof_double;
 static void H_K_R_Adjustment(KalmanFilter_t *kf);
 
 /**
- * @brief 初始化矩阵维度信息并为矩阵分配空间
+ * @brief 按维度建立/复用滤波器矩阵和集中存储。
  *
  * @param kf kf类型定义
  * @param xhatSize 状态变量维度
  * @param uSize 控制变量维度
  * @param zSize 观测量维度
+ * @note 初始化阶段调用，实际状态/观测单位由上层定义，更新阶段不重复申请工作区。
  */
 void Kalman_Filter_Init(KalmanFilter_t *kf, uint8_t xhatSize, uint8_t uSize, uint8_t zSize)
 {
@@ -314,10 +321,11 @@ void Kalman_Filter_P_Update(KalmanFilter_t *kf)
 }
 
 /**
- * @brief 执行卡尔曼滤波黄金五式,提供了用户定义函数,可以替代五个中的任意一个环节,方便自行扩展为EKF/UKF/ESKF/AUKF等
+ * @brief 执行原Kalman预测、量测更新和可选回调。
  * 
  * @param kf kf类型定义
  * @return float* 返回滤波值
+ * @note 由QuaternionEKF更新路径调用；不能把通用接口的存在当作已接入其他设备状态估计。
  */
 float *Kalman_Filter_Update(KalmanFilter_t *kf)
 {

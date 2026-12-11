@@ -1,3 +1,12 @@
+/**
+ * @file chassis.h
+ * @brief 底盘应用初始化、周期入口与完整配置状态。
+ * @details
+ * 主动、只收、禁用由motor_config.h选择；ChassisConfigurationValid不代表人工已使能。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef CHASSIS_H
 #define CHASSIS_H
 #include <stdbool.h>

@@ -1,3 +1,12 @@
+/**
+ * @file referee_stream.h
+ * @brief 裁判流缓冲与完整帧回调接口。
+ * @details
+ * 回调第二参数为payload_size，不是整帧长度；CRC通过后才交业务解码。
+ * @copyright Copyright (c) 2026 Richaelma.
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef REFEREE_STREAM_H
 #define REFEREE_STREAM_H
 

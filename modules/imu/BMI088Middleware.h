@@ -1,3 +1,12 @@
+/**
+ * @file BMI088Middleware.h
+ * @brief BMI088 SPI事务和错误状态声明。
+ * @details
+ * 当前使用SPI，片选映射来自MC02生成头文件；I2C分支仅为原接口保留，不是运行路径。
+ * @modified_by Richaelma
+ * @last_modified_by Richaelma
+ * @last_modified 2026-12-12
+ */
 #ifndef BMI088MIDDLEWARE_H
 #define BMI088MIDDLEWARE_H
 
