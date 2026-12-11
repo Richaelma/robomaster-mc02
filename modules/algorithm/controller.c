@@ -10,6 +10,7 @@
  */
 #include "controller.h"
 #include <stddef.h>
+#include "bsp_dwt.h"
 
 _Static_assert(offsetof(PIDInstance, Measure) == sizeof(PID_Init_Config_s),
                "PID configuration must match the instance prefix");
@@ -120,9 +121,24 @@ static void f_PID_ErrorHandle(PIDInstance *pid)
  * @param pid    PID实例
  * @param config PID初始化设置
  */
-void PIDInit(PIDInstance *pid, PID_Init_Config_s *config)
+bool PIDConfigurationValid(const PID_Init_Config_s *config)
 {
-    memcpy(pid, config, sizeof(PID_Init_Config_s));
+    return isfinite(config->Kp) && isfinite(config->Ki) && isfinite(config->Kd) &&
+        isfinite(config->MaxOut) && config->MaxOut >= 0.0f &&
+        isfinite(config->DeadBand) && config->DeadBand >= 0.0f &&
+        isfinite(config->IntegralLimit) && config->IntegralLimit >= 0.0f &&
+        isfinite(config->CoefA) && isfinite(config->CoefB) && config->CoefB >= 0.0f &&
+        (!(config->Improve & PID_ChangingIntegrationRate) || config->CoefA > 0.0f) &&
+        isfinite(config->Output_LPF_RC) && config->Output_LPF_RC >= 0.0f &&
+        isfinite(config->Derivative_LPF_RC) && config->Derivative_LPF_RC >= 0.0f;
+}
+
+void PIDInit(PIDInstance *pid, const PID_Init_Config_s *config)
+{
+    if (PIDConfigurationValid(config))
+        memcpy(pid, config, sizeof(PID_Init_Config_s));
+    else
+        memset(pid, 0, sizeof(PID_Init_Config_s));
     PIDReset(pid);
 }
 
@@ -142,11 +158,15 @@ void PIDReset(PIDInstance *pid)
  */
 float PIDCalculate(PIDInstance *pid, float measure, float ref)
 {
+    return PIDCalculateWithDt(pid, measure, ref, DWT_GetDeltaT(&pid->DWT_CNT));
+}
+
+float PIDCalculateWithDt(PIDInstance *pid, float measure, float ref, float elapsed)
+{
     // 堵转检测
     if (pid->Improve & PID_ErrorHandle)
         f_PID_ErrorHandle(pid);
 
-    const float elapsed = DWT_GetDeltaT(&pid->DWT_CNT);
     pid->dt = isfinite(elapsed) && elapsed > 0.0f ? elapsed : 0.0f;
 
     pid->Measure = measure;
@@ -221,4 +241,15 @@ float PIDCalculate(PIDInstance *pid, float measure, float ref)
     pid->HasHistory = 1U;
 
     return pid->Output;
+}
+float PIDCascadeCalculateWithDt(PIDInstance *outer, PIDInstance *inner,
+                                float position, float velocity, float reference, float dt_s)
+{
+    const float velocity_reference = PIDCalculateWithDt(outer, position, reference, dt_s);
+    if (!outer->HasHistory)
+    {
+        PIDReset(inner);
+        return 0.0f;
+    }
+    return PIDCalculateWithDt(inner, velocity, velocity_reference, dt_s);
 }

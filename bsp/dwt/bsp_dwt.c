@@ -13,31 +13,20 @@
 
 static DWT_Time_t SysTime;
 static uint32_t CPU_FREQ_Hz, CPU_FREQ_Hz_ms, CPU_FREQ_Hz_us;
-static uint32_t CYCCNT_RountCount;
-static uint32_t CYCCNT_LAST;
-static uint64_t CYCCNT64;
+static uint32_t last_count;
+static uint64_t elapsed_cycles;
 
-/**
- * @brief 私有函数,用于检查DWT CYCCNT寄存器是否溢出,并更新CYCCNT_RountCount
- * @attention 此函数假设两次调用之间的时间间隔不超过一次溢出
- *
- * @todo 更好的方案是为dwt的时间更新单独设置一个任务?
- *       不过,使用dwt的初衷是定时不被中断/任务等因素影响,因此该实现仍然有其存在的意义
- *
- */
-static void DWT_CNT_Update(void)
+/* Call at least once per CYCCNT wrap (about 8.95 s at 480 MHz). */
+static uint64_t ReadCycles(void)
 {
-    static volatile uint8_t bit_locker = 0;
-    if (!bit_locker)
-    {
-        bit_locker = 1;
-        volatile uint32_t cnt_now = DWT->CYCCNT;
-        if (cnt_now < CYCCNT_LAST)
-            CYCCNT_RountCount++;
-
-        CYCCNT_LAST = DWT->CYCCNT;
-        bit_locker = 0;
-    }
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    uint32_t now = DWT->CYCCNT;
+    elapsed_cycles += (uint32_t)(now - last_count);
+    last_count = now;
+    uint64_t result = elapsed_cycles;
+    __set_PRIMASK(mask);
+    return result;
 }
 
 void DWT_Init(uint32_t CPU_Freq_mHz)
@@ -54,9 +43,8 @@ void DWT_Init(uint32_t CPU_Freq_mHz)
     CPU_FREQ_Hz = CPU_Freq_mHz * 1000000;
     CPU_FREQ_Hz_ms = CPU_FREQ_Hz / 1000;
     CPU_FREQ_Hz_us = CPU_FREQ_Hz / 1000000;
-    CYCCNT_RountCount = 0;
-
-    DWT_CNT_Update();
+    last_count = 0;
+    elapsed_cycles = 0;
 }
 
 float DWT_GetDeltaT(uint32_t *cnt_last)
@@ -65,7 +53,7 @@ float DWT_GetDeltaT(uint32_t *cnt_last)
     float dt = ((uint32_t)(cnt_now - *cnt_last)) / ((float)(CPU_FREQ_Hz));
     *cnt_last = cnt_now;
 
-    DWT_CNT_Update();
+    (void)ReadCycles();
 
     return dt;
 }
@@ -76,52 +64,32 @@ double DWT_GetDeltaT64(uint32_t *cnt_last)
     double dt = ((uint32_t)(cnt_now - *cnt_last)) / ((double)(CPU_FREQ_Hz));
     *cnt_last = cnt_now;
 
-    DWT_CNT_Update();
+    (void)ReadCycles();
 
     return dt;
 }
 
 void DWT_SysTimeUpdate(void)
 {
-    volatile uint32_t cnt_now = DWT->CYCCNT;
-    static uint64_t CNT_TEMP1, CNT_TEMP2, CNT_TEMP3;
-
-    DWT_CNT_Update();
-
-    CYCCNT64 = (uint64_t)CYCCNT_RountCount * (uint64_t)UINT32_MAX + (uint64_t)cnt_now;
-    CNT_TEMP1 = CYCCNT64 / CPU_FREQ_Hz;
-    CNT_TEMP2 = CYCCNT64 - CNT_TEMP1 * CPU_FREQ_Hz;
-    SysTime.s = CNT_TEMP1;
-    SysTime.ms = CNT_TEMP2 / CPU_FREQ_Hz_ms;
-    CNT_TEMP3 = CNT_TEMP2 - SysTime.ms * CPU_FREQ_Hz_ms;
-    SysTime.us = CNT_TEMP3 / CPU_FREQ_Hz_us;
+    uint64_t microseconds = DWT_GetTimeline_us();
+    SysTime.s = microseconds / 1000000u;
+    SysTime.ms = (microseconds / 1000u) % 1000u;
+    SysTime.us = microseconds % 1000u;
 }
 
 float DWT_GetTimeline_s(void)
 {
-    DWT_SysTimeUpdate();
-
-    float DWT_Timelinef32 = SysTime.s + SysTime.ms * 0.001f + SysTime.us * 0.000001f;
-
-    return DWT_Timelinef32;
+    return (float)((double)ReadCycles() / CPU_FREQ_Hz);
 }
 
 float DWT_GetTimeline_ms(void)
 {
-    DWT_SysTimeUpdate();
-
-    float DWT_Timelinef32 = SysTime.s * 1000 + SysTime.ms + SysTime.us * 0.001f;
-
-    return DWT_Timelinef32;
+    return (float)((double)ReadCycles() / CPU_FREQ_Hz_ms);
 }
 
 uint64_t DWT_GetTimeline_us(void)
 {
-    DWT_SysTimeUpdate();
-
-    uint64_t DWT_Timelinef32 = SysTime.s * 1000000 + SysTime.ms * 1000 + SysTime.us;
-
-    return DWT_Timelinef32;
+    return ReadCycles() / CPU_FREQ_Hz_us;
 }
 
 void DWT_Delay(float Delay)

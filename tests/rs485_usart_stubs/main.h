@@ -59,3 +59,5 @@ void __disable_irq(void);
 void __set_PRIMASK(uint32_t mask);
 
 #endif
+
+HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *uart);

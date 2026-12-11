@@ -160,3 +160,5 @@ int main(void)
     puts("RS485 USART tests passed");
     return 0;
 }
+
+HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *uart) { uart->RxState = HAL_UART_STATE_READY; return HAL_OK; }

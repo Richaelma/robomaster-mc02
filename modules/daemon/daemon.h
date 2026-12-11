@@ -35,6 +35,7 @@ typedef struct
  * @param config 初始化配置
  * @return DaemonInstance* 返回实例指针
  */
+extern volatile uint32_t mc02_daemon_registration_errors;
 DaemonInstance *DaemonRegister(Daemon_Init_Config_s *config);
 
 /**

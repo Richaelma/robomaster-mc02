@@ -16,6 +16,7 @@
 
 #define MAX_TOPIC_NAME_LEN 32 // 最大的话题名长度,每个话题都有字符串来命名
 #define MAX_TOPIC_COUNT 12    // 最多支持的话题数量
+#define MAX_SUBSCRIBER_COUNT 12
 #define QUEUE_SIZE 1
 
 typedef struct mqt
@@ -54,6 +55,7 @@ typedef struct ent
  * @param data_len 消息长度,通过sizeof()获取
  * @return Subscriber_t* 返回订阅者实例
  */
+extern volatile uint32_t mc02_message_registration_errors;
 Subscriber_t *SubRegister(char *name, uint8_t data_len);
 
 /**

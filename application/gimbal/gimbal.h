@@ -3,7 +3,7 @@
 
 #include "ins_task.h"
 
-// 跃鹿 GM6020 云台历史接口。当前 MC02 不构建、不初始化此应用。
+// 云台禁用骨架。命令结构留给后续 Application 开发，当前只发布监听状态。
 typedef enum
 {
     GIMBAL_ZERO_FORCE = 0,
@@ -22,6 +22,8 @@ typedef struct
 
 typedef struct
 {
+    uint8_t isolated;
+    uint8_t motors_online_mask;
     attitude_t gimbal_imu_data;
     uint16_t yaw_motor_single_round_angle;
 } Gimbal_Upload_Data_s;
@@ -29,5 +31,6 @@ typedef struct
 
 void GimbalInit(void);
 void GimbalTask(void);
+const Gimbal_Upload_Data_s *GimbalReadFeedback(void);
 
 #endif // GIMBAL_H

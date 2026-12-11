@@ -4,8 +4,10 @@
 #include "bsp_dwt.h"
 #include "bsp_log.h"
 #include <math.h>
+#include <string.h>
+#include "../../config/imu_config.h"
 
-#pragma message "this is a legacy support. test the new BMI088 module as soon as possible."
+
 
 float BMI088_ACCEL_SEN = BMI088_ACCEL_6G_SEN;
 float BMI088_GYRO_SEN = BMI088_GYRO_2000_SEN;
@@ -13,10 +15,7 @@ float BMI088_GYRO_SEN = BMI088_GYRO_2000_SEN;
 static uint8_t res = 0;
 static uint8_t write_reg_num = 0;
 static uint8_t error = BMI088_NO_ERROR;
-float gyroDiff[3], gNormDiff;
 
-uint8_t caliOffset = 1;
-int16_t caliCount = 0;
 
 IMU_Data_t BMI088;
 
@@ -92,149 +91,59 @@ static uint8_t BMI088_Gyro_Init_Table[BMI088_WRITE_GYRO_REG_NUM][3] =
 
 };
 
-static void Calibrate_MPU_Offset(IMU_Data_t *bmi088);
-
 uint8_t BMI088Init(SPI_HandleTypeDef *bmi088_SPI, uint8_t calibrate)
 {
     BMI088_SPI = bmi088_SPI;
-    error = BMI088_NO_ERROR;
+    BMI088_BeginTransaction();
+    const uint32_t spi_errors = BMI088_SPI_ErrorCount;
+    memset(&BMI088, 0, sizeof(BMI088));
+    const float bias[3] = MC02_IMU_GYRO_BIAS_RAD_S;
+    memcpy(BMI088.GyroOffset, bias, sizeof(bias));
+    BMI088.bias_valid = MC02_IMU_BIAS_CONFIRMED;
+    BMI088.AccelScale = MC02_IMU_ACCEL_SCALE;
+    BMI088.gNorm = 9.81f;
 
-    error |= bmi088_accel_init();
-    error |= bmi088_gyro_init();
-    if (calibrate)
-        Calibrate_MPU_Offset(&BMI088);
-    else
-    {
-        BMI088.GyroOffset[0] = GxOFFSET;
-        BMI088.GyroOffset[1] = GyOFFSET;
-        BMI088.GyroOffset[2] = GzOFFSET;
-        BMI088.gNorm = gNORM;
-        BMI088.AccelScale = 9.81f / BMI088.gNorm;
-        BMI088.TempWhenCali = 40;
-    }
-
+    error = bmi088_accel_init();
+    if (error == BMI088_NO_ERROR)
+        error = bmi088_gyro_init();
+    if (BMI088_SPI_ErrorCount != spi_errors)
+        return BMI088_SPI_ERROR;
+    if (error == BMI088_NO_ERROR && calibrate)
+        return BMI088CalibrateGyro(1000u);
     return error;
 }
 
-void Calibrate_MPU_Offset(IMU_Data_t *bmi088)
+uint8_t BMI088CalibrateGyro(uint16_t samples)
 {
-    static float startTime;
-    static uint16_t CaliTimes = 6000;
-    uint8_t buf[8] = {0, 0, 0, 0, 0, 0};
-    int16_t bmi088_raw_temp;
-    float gyroMax[3], gyroMin[3];
-    float gNormTemp = 0.0f, gNormMax = 0.0f, gNormMin = 0.0f;
-
-    startTime = DWT_GetTimeline_s();
-    do
+    if (samples < 100u || samples > 6000u)
+        return BMI088_CALIBRATION_ERROR;
+    float sum[3] = {0};
+    float minimum[3] = {INFINITY, INFINITY, INFINITY};
+    float maximum[3] = {-INFINITY, -INFINITY, -INFINITY};
+    for (uint16_t sample = 0; sample < samples; ++sample)
     {
-        if (DWT_GetTimeline_s() - startTime > 12)
+        if (!BMI088_Read(&BMI088))
+            return BMI088_SPI_ERROR;
+        const float norm = sqrtf(BMI088.Accel[0] * BMI088.Accel[0] +
+                                 BMI088.Accel[1] * BMI088.Accel[1] + BMI088.Accel[2] * BMI088.Accel[2]);
+        if (fabsf(norm - 9.81f) > 0.5f)
+            return BMI088_CALIBRATION_ERROR;
+        for (uint8_t axis = 0; axis < 3; ++axis)
         {
-            // ��????
-            bmi088->GyroOffset[0] = GxOFFSET;
-            bmi088->GyroOffset[1] = GyOFFSET;
-            bmi088->GyroOffset[2] = GzOFFSET;
-            bmi088->gNorm = gNORM;
-            bmi088->TempWhenCali = 40;
-            LOGERROR("[BMI088] Calibrate Failed! Use offline params");
-            break;
+            const float raw = BMI088.Gyro[axis] + (BMI088.bias_valid ? BMI088.GyroOffset[axis] : 0.0f);
+            sum[axis] += raw;
+            minimum[axis] = fminf(minimum[axis], raw);
+            maximum[axis] = fmaxf(maximum[axis], raw);
+            if (maximum[axis] - minimum[axis] > 0.02f || fabsf(raw) > 0.1f)
+                return BMI088_CALIBRATION_ERROR;
         }
-
-        DWT_Delay(0.005);
-        bmi088->gNorm = 0;
-        bmi088->GyroOffset[0] = 0;
-        bmi088->GyroOffset[1] = 0;
-        bmi088->GyroOffset[2] = 0;
-
-        for (uint16_t i = 0; i < CaliTimes; ++i)
-        {
-            BMI088_accel_read_muli_reg(BMI088_ACCEL_XOUT_L, buf, 6);
-            bmi088_raw_temp = (int16_t)((buf[1]) << 8) | buf[0];
-            bmi088->Accel[0] = bmi088_raw_temp * BMI088_ACCEL_SEN;
-            bmi088_raw_temp = (int16_t)((buf[3]) << 8) | buf[2];
-            bmi088->Accel[1] = bmi088_raw_temp * BMI088_ACCEL_SEN;
-            bmi088_raw_temp = (int16_t)((buf[5]) << 8) | buf[4];
-            bmi088->Accel[2] = bmi088_raw_temp * BMI088_ACCEL_SEN;
-            gNormTemp = sqrtf(bmi088->Accel[0] * bmi088->Accel[0] +
-                              bmi088->Accel[1] * bmi088->Accel[1] +
-                              bmi088->Accel[2] * bmi088->Accel[2]);
-            bmi088->gNorm += gNormTemp;
-
-            BMI088_gyro_read_muli_reg(BMI088_GYRO_CHIP_ID, buf, 8);
-            if (buf[0] == BMI088_GYRO_CHIP_ID_VALUE)
-            {
-                bmi088_raw_temp = (int16_t)((buf[3]) << 8) | buf[2];
-                bmi088->Gyro[0] = bmi088_raw_temp * BMI088_GYRO_SEN;
-                bmi088->GyroOffset[0] += bmi088->Gyro[0];
-                bmi088_raw_temp = (int16_t)((buf[5]) << 8) | buf[4];
-                bmi088->Gyro[1] = bmi088_raw_temp * BMI088_GYRO_SEN;
-                bmi088->GyroOffset[1] += bmi088->Gyro[1];
-                bmi088_raw_temp = (int16_t)((buf[7]) << 8) | buf[6];
-                bmi088->Gyro[2] = bmi088_raw_temp * BMI088_GYRO_SEN;
-                bmi088->GyroOffset[2] += bmi088->Gyro[2];
-            }
-
-            if (i == 0)
-            {
-                gNormMax = gNormTemp;
-                gNormMin = gNormTemp;
-                for (uint8_t j = 0; j < 3; ++j)
-                {
-                    gyroMax[j] = bmi088->Gyro[j];
-                    gyroMin[j] = bmi088->Gyro[j];
-                }
-            }
-            else
-            {
-                if (gNormTemp > gNormMax)
-                    gNormMax = gNormTemp;
-                if (gNormTemp < gNormMin)
-                    gNormMin = gNormTemp;
-                for (uint8_t j = 0; j < 3; ++j)
-                {
-                    if (bmi088->Gyro[j] > gyroMax[j])
-                        gyroMax[j] = bmi088->Gyro[j];
-                    if (bmi088->Gyro[j] < gyroMin[j])
-                        gyroMin[j] = bmi088->Gyro[j];
-                }
-            }
-
-            gNormDiff = gNormMax - gNormMin;
-            for (uint8_t j = 0; j < 3; ++j)
-                gyroDiff[j] = gyroMax[j] - gyroMin[j];
-            if (gNormDiff > 0.5f ||
-                gyroDiff[0] > 0.15f ||
-                gyroDiff[1] > 0.15f ||
-                gyroDiff[2] > 0.15f)
-            {
-                LOGWARNING("[bmi088] calibration was interrupted\n");
-                break;
-            }
-
-            DWT_Delay(0.0005);
-        }
-
-        bmi088->gNorm /= (float)CaliTimes;
-        for (uint8_t i = 0; i < 3; ++i)
-            bmi088->GyroOffset[i] /= (float)CaliTimes;
-
-        BMI088_accel_read_muli_reg(BMI088_TEMP_M, buf, 2);
-        bmi088_raw_temp = (int16_t)((buf[0] << 3) | (buf[1] >> 5));
-        if (bmi088_raw_temp > 1023)
-            bmi088_raw_temp -= 2048;
-        bmi088->TempWhenCali = bmi088_raw_temp * BMI088_TEMP_FACTOR + BMI088_TEMP_OFFSET;
-
-        caliCount++;
-    } while (gNormDiff > 0.5f ||
-             fabsf(bmi088->gNorm - 9.8f) > 0.5f ||
-             gyroDiff[0] > 0.15f ||
-             gyroDiff[1] > 0.15f ||
-             gyroDiff[2] > 0.15f ||
-             fabsf(bmi088->GyroOffset[0]) > 0.01f ||
-             fabsf(bmi088->GyroOffset[1]) > 0.01f ||
-             fabsf(bmi088->GyroOffset[2]) > 0.01f);
-
-    bmi088->AccelScale = 9.81f / bmi088->gNorm;
+        DWT_Delay(0.001f);
+    }
+    for (uint8_t axis = 0; axis < 3; ++axis)
+        BMI088.GyroOffset[axis] = sum[axis] / samples;
+    BMI088.TempWhenCali = BMI088.Temperature;
+    BMI088.bias_valid = 1u;
+    return BMI088_NO_ERROR;
 }
 
 uint8_t bmi088_accel_init(void)
@@ -273,9 +182,7 @@ uint8_t bmi088_accel_init(void)
 
         if (res != BMI088_Accel_Init_Table[write_reg_num][1])
         {
-            // write_reg_num--;
-            // return BMI088_Accel_Init_Table[write_reg_num][2];
-            error |= BMI088_Accel_Init_Table[write_reg_num][2];
+            return BMI088_Accel_Init_Table[write_reg_num][2];
         }
     }
     return BMI088_NO_ERROR;
@@ -318,61 +225,54 @@ uint8_t bmi088_gyro_init(void)
 
         if (res != BMI088_Gyro_Init_Table[write_reg_num][1])
         {
-            write_reg_num--;
-            // return BMI088_Gyro_Init_Table[write_reg_num][2];
-            error |= BMI088_Accel_Init_Table[write_reg_num][2];
+            return BMI088_Gyro_Init_Table[write_reg_num][2];
         }
     }
 
     return BMI088_NO_ERROR;
 }
 
-void BMI088_Read(IMU_Data_t *bmi088)
+uint8_t BMI088_Read(IMU_Data_t *bmi088)
 {
-    static uint8_t buf[8] = {0};
-    static int16_t bmi088_raw_temp;
+    uint8_t buf[8] = {0};
+    IMU_Data_t sample = *bmi088;
+    bmi088->sample_valid = 0u;
+    BMI088_BeginTransaction();
+    const uint32_t spi_errors = BMI088_SPI_ErrorCount;
 
     BMI088_accel_read_muli_reg(BMI088_ACCEL_XOUT_L, buf, 6);
-
-    bmi088_raw_temp = (int16_t)((buf[1]) << 8) | buf[0];
-    bmi088->Accel[0] = bmi088_raw_temp * BMI088_ACCEL_SEN * bmi088->AccelScale;
-    bmi088_raw_temp = (int16_t)((buf[3]) << 8) | buf[2];
-    bmi088->Accel[1] = bmi088_raw_temp * BMI088_ACCEL_SEN * bmi088->AccelScale;
-    bmi088_raw_temp = (int16_t)((buf[5]) << 8) | buf[4];
-    bmi088->Accel[2] = bmi088_raw_temp * BMI088_ACCEL_SEN * bmi088->AccelScale;
+    for (uint8_t axis = 0; axis < 3; ++axis)
+    {
+        const int16_t raw = (int16_t)((uint16_t)buf[axis * 2u + 1u] << 8 | buf[axis * 2u]);
+        sample.Accel[axis] = raw * BMI088_ACCEL_SEN * sample.AccelScale;
+    }
 
     BMI088_gyro_read_muli_reg(BMI088_GYRO_CHIP_ID, buf, 8);
-    if (buf[0] == BMI088_GYRO_CHIP_ID_VALUE)
+    if (buf[0] != BMI088_GYRO_CHIP_ID_VALUE)
+        return 0u;
+    for (uint8_t axis = 0; axis < 3; ++axis)
     {
-        if (caliOffset)
-        {
-            bmi088_raw_temp = (int16_t)((buf[3]) << 8) | buf[2];
-            bmi088->Gyro[0] = bmi088_raw_temp * BMI088_GYRO_SEN - bmi088->GyroOffset[0];
-            bmi088_raw_temp = (int16_t)((buf[5]) << 8) | buf[4];
-            bmi088->Gyro[1] = bmi088_raw_temp * BMI088_GYRO_SEN - bmi088->GyroOffset[1];
-            bmi088_raw_temp = (int16_t)((buf[7]) << 8) | buf[6];
-            bmi088->Gyro[2] = bmi088_raw_temp * BMI088_GYRO_SEN - bmi088->GyroOffset[2];
-        }
-        else
-        {
-            bmi088_raw_temp = (int16_t)((buf[3]) << 8) | buf[2];
-            bmi088->Gyro[0] = bmi088_raw_temp * BMI088_GYRO_SEN;
-            bmi088_raw_temp = (int16_t)((buf[5]) << 8) | buf[4];
-            bmi088->Gyro[1] = bmi088_raw_temp * BMI088_GYRO_SEN;
-            bmi088_raw_temp = (int16_t)((buf[7]) << 8) | buf[6];
-            bmi088->Gyro[2] = bmi088_raw_temp * BMI088_GYRO_SEN;
-        }
+        const int16_t raw = (int16_t)((uint16_t)buf[axis * 2u + 3u] << 8 | buf[axis * 2u + 2u]);
+        sample.Gyro[axis] = raw * BMI088_GYRO_SEN - (sample.bias_valid ? sample.GyroOffset[axis] : 0.0f);
+        if (!isfinite(sample.Gyro[axis]))
+            return 0u;
     }
+
     BMI088_accel_read_muli_reg(BMI088_TEMP_M, buf, 2);
-
-    bmi088_raw_temp = (int16_t)((buf[0] << 3) | (buf[1] >> 5));
-
-    if (bmi088_raw_temp > 1023)
-    {
-        bmi088_raw_temp -= 2048;
-    }
-
-    bmi088->Temperature = bmi088_raw_temp * BMI088_TEMP_FACTOR + BMI088_TEMP_OFFSET;
+    int16_t temperature = (int16_t)((buf[0] << 3) | (buf[1] >> 5));
+    if (temperature > 1023)
+        temperature -= 2048;
+    sample.Temperature = temperature * BMI088_TEMP_FACTOR + BMI088_TEMP_OFFSET;
+    const float accel_norm_squared = sample.Accel[0] * sample.Accel[0] +
+                                     sample.Accel[1] * sample.Accel[1] + sample.Accel[2] * sample.Accel[2];
+    if (BMI088_SPI_ErrorCount != spi_errors || !isfinite(accel_norm_squared) ||
+        accel_norm_squared < 1e-6f || sample.Temperature < -40.0f || sample.Temperature > 85.0f)
+        return 0u;
+    sample.sample_time_ms = HAL_GetTick();
+    ++sample.sample_count;
+    sample.sample_valid = 1u;
+    *bmi088 = sample;
+    return 1u;
 }
 
 #if defined(BMI088_USE_SPI)

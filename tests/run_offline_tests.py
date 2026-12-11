@@ -16,12 +16,47 @@ VTM_PLATFORM = "tests/vtm_operator_stubs"
 CHASSIS_DRIVE = (
     "-Itests/chassis_drive_stubs", "-Iapplication", "-Iapplication/chassis",
     "-Imodules", "-Imodules/algorithm", "-Imodules/motor", "-Imodules/motor/DJImotor", "-Imodules/daemon",
-    "-Imodules/message_center", "-Ibsp/can", "tests/test_chassis_drive.c",
+    "-Imodules/message_center", "-Imodules/safety", "-Ibsp/can", "tests/test_chassis_drive.c",
     "application/chassis/chassis.c", "application/chassis/omni_kinematics.c",
-    "modules/motor/DJImotor/dji_motor.c", "bsp/can/bsp_can.c", "modules/algorithm/controller.c", "-lm",
+    "modules/motor/DJImotor/dji_motor.c", "modules/motor/motor_manager.c", "modules/safety/safety.c", "bsp/can/bsp_can.c", "modules/algorithm/controller.c", "-lm",
+)
+
+INS_FLAGS = (
+    "-DARM_MATH_MATRIX_CHECK", "-Itests/ins_stubs", "-Imodules/algorithm",
+    "modules/algorithm/QuaternionEKF.c", "modules/algorithm/kalman_filter.c",
+    "modules/algorithm/control_math.c",
+    *(f"Drivers/CMSIS/DSP/Source/MatrixFunctions/arm_mat_{name}_f32.c"
+      for name in ("init", "add", "sub", "mult", "trans", "inverse")), "-lm",
 )
 
 CASES = (
+    ("motor_feedback_runtime", ("-include", "tests/fixtures/passive_motors_profile.h",
+        "-Itests/chassis_drive_stubs", "-Iapplication", "-Ibsp/can", "-Imodules/motor",
+        "-Imodules/motor/DJImotor", "-Imodules/motor/LKmotor", "-Imodules/motor/DMmotor",
+        "-Imodules/daemon", "-Imodules/algorithm", "-Imodules/safety", "tests/test_motor_feedback_runtime.c",
+        "modules/motor/motor_task.c", "modules/motor/motor_manager.c", "modules/safety/safety.c",
+        "modules/motor/DMmotor/dm_feedback.c", "modules/motor/LKmotor/lk_feedback.c", "-lm")),
+    ("bsp_pwm", ("-Itests/pwm_stubs", "-Ibsp/pwm", "tests/test_bsp_pwm.c", "bsp/pwm/bsp_pwm.c", "-lm")),
+    ("system_services", ("-Itests/vtm_operator_stubs", "-Imodules/message_center", "-Imodules/daemon",
+        "tests/test_system_services.c", "modules/message_center/message_center.c", "modules/daemon/daemon.c")),
+    ("lk_mg_synthetic", ("-include", "tests/fixtures/mg_feedback_profile.h", "-Itests/chassis_drive_stubs",
+        "-Ibsp/can", "-Imodules/motor/LKmotor", "-Imodules/motor", "tests/test_lk_feedback.c",
+        "modules/motor/LKmotor/lk_feedback.c", "modules/motor/motor_manager.c", "-lm")),
+    ("services", ("-Imodules/motor", "-Imodules/safety", "-Imodules/diagnostics",
+        "tests/test_services.c", "modules/motor/motor_manager.c", "modules/safety/safety.c",
+        "modules/diagnostics/diagnostics.c")),
+    ("bsp_can", ("-Itests/chassis_drive_stubs", "-Ibsp/can", "tests/test_bsp_can.c", "bsp/can/bsp_can.c")),
+    ("algorithm_math", ("-Itests/chassis_drive_stubs", "-Imodules/algorithm",
+        "tests/test_algorithm_math.c", "modules/algorithm/controller.c", "modules/algorithm/control_math.c", "-lm")),
+    ("ins_ekf", ("tests/test_ins_ekf.c", *INS_FLAGS)),
+    ("ins_sensor", ("-Imodules/imu", "tests/test_ins_sensor.c", "modules/imu/ins_task.c",
+        "modules/imu/BMI088driver.c", "modules/imu/BMI088Middleware.c", "modules/algorithm/controller.c", *INS_FLAGS)),
+    ("protocol_data", ("-Itests/vtm_operator_stubs", "-Imodules/referee", "-Imodules/master_machine",
+        "-Imodules/algorithm", "tests/test_protocol_data.c", "modules/referee/referee_data.c",
+        "modules/master_machine/diagnostic_protocol.c", "modules/algorithm/crc16.c", "-lm")),
+    ("protocol_referee", ("-Itests/dbus_operator_stubs", "-Itests/vtm_operator_stubs", "-Iapplication",
+        "-Ibsp/usart", "-Imodules/referee", "tests/test_protocol_referee.c", "modules/referee/rm_referee.c",
+        "modules/referee/referee_data.c", "modules/referee/referee_stream.c", "modules/referee/crc_ref.c", "-lm")),
     ("omni_chassis", (
         "-Iapplication", "-Iapplication/chassis", "-Imodules", "tests/chassis_omni_test.c",
         "application/chassis/omni_kinematics.c", "-lm",
@@ -56,7 +91,7 @@ CASES = (
         "-Iapplication", "-Itests/vision_usb_stubs", f"-I{VTM_PLATFORM}", f"-I{SEASKY}",
         "-Ibsp/usart", "-Itests/chassis_drive_stubs", "-Imodules/algorithm",
         "tests/test_seasky_attitude.c", f"{SEASKY}/master_process.c",
-        f"{SEASKY}/seasky_protocol.c", "modules/algorithm/crc8.c", "modules/algorithm/crc16.c",
+        f"{SEASKY}/seasky_protocol.c", f"{SEASKY}/diagnostic_protocol.c", "modules/algorithm/crc8.c", "modules/algorithm/crc16.c",
     )),
     ("rs485_usart", (
         "-DDISABLE_LOG_SYSTEM=1", "-Itests/rs485_usart_stubs", "-Ibsp/usart", "-Ibsp/log",
@@ -69,7 +104,8 @@ CASES = (
     )),
     ("lk_mg_feedback", (
         "-Itests/chassis_drive_stubs", "-Ibsp/can", "-Imodules/motor/LKmotor",
-        "tests/test_lk_feedback.c", "modules/motor/LKmotor/lk_feedback.c",
+        "-Imodules/motor", "tests/test_lk_feedback.c", "modules/motor/LKmotor/lk_feedback.c",
+        "modules/motor/motor_manager.c", "-lm",
     )),
 )
 
@@ -81,6 +117,7 @@ def main():
     parser.add_argument("--spvision-root", type=Path, help="Optional local sp_vision_25 source directory")
     options = parser.parse_args()
     extension = ".exe" if os.name == "nt" else ""
+    passed = 0
     with tempfile.TemporaryDirectory(prefix="mc02-offline-") as temporary:
         for label, flags in CASES:
             executable = Path(temporary) / (label + extension)
@@ -91,6 +128,10 @@ def main():
                 cwd=ROOT, check=True,
             )
             subprocess.run([str(executable)], cwd=ROOT, check=True)
+            passed += 1
+            if label == "protocol_data":
+                subprocess.run([sys.executable, "tests/test_protocol_virtual_mc02.py", str(executable)],
+                               cwd=ROOT, check=True)
             if label == "vtm":
                 subprocess.run(
                     [sys.executable, "tests/test_vtm_keyboard.py", str(executable)],
@@ -108,6 +149,9 @@ def main():
                 cwd=ROOT, check=True,
             )
             subprocess.run([str(executable)], cwd=ROOT, check=True)
+            passed += 1
+
+    print(f"Passed {passed} native executable configurations and protocol tool checks", flush=True)
 
 
 if __name__ == "__main__":

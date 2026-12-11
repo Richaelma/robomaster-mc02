@@ -1,0 +1,35 @@
+name: MC02 firmware
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/run_offline_tests.py
+  firmware:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [all, diagnostic, chassis-feedback, synthetic, reference-check, passive, j4310, dbus, rtt]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Build firmware
+        shell: bash
+        run: |
+          case "${{ matrix.profile }}" in
+            dbus) make -j4 BUILD_DIR=build/dbus EXTRA_DEFS="-DMC02_OPERATOR_USE_VTM=0" ;;
+            rtt) make -j4 RTT=1 BUILD_DIR=build/rtt ;;
+            passive) make -j4 BUILD_DIR=build/passive EXTRA_DEFS="-include tests/fixtures/passive_motors_profile.h" ;;
+            j4310) make -j4 BENCH=j4310 EXTRA_DEFS="-include tests/fixtures/j4310_bench_profile.h" ;;
+            *) make -j4 "${{ matrix.profile }}" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc02-${{ matrix.profile }}
+          path: |
+            build/**/*.elf
+            build/**/*.map
+            build/**/*.bin

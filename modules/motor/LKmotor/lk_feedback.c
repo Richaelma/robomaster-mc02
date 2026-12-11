@@ -1,4 +1,8 @@
 #include "lk_feedback.h"
+#include "motor_manager.h"
+#include "../../../config/motor_config.h"
+
+#include <string.h>
 
 enum
 {
@@ -7,6 +11,9 @@ enum
     LK_MG_FRAME_SIZE = 8,
     LK_MG_STATUS1_CODE = 0x9A,
     LK_MG_STATUS2_CODE = 0x9C,
+    LK_MG_ENCODER_CODE = 0x90,
+    LK_MG_MULTI_ANGLE_CODE = 0x92,
+    LK_MG_SINGLE_ANGLE_CODE = 0x94,
 };
 
 static uint16_t ReadLE16(const uint8_t *data)
@@ -18,7 +25,9 @@ LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *dat
                                       size_t length, uint32_t timestamp_ms)
 {
     if (length != LK_MG_FRAME_SIZE ||
-        (data[0] != LK_MG_STATUS1_CODE && data[0] != LK_MG_STATUS2_CODE))
+        (data[0] != LK_MG_STATUS1_CODE && data[0] != LK_MG_STATUS2_CODE &&
+         data[0] != LK_MG_ENCODER_CODE && data[0] != LK_MG_MULTI_ANGLE_CODE &&
+         data[0] != LK_MG_SINGLE_ANGLE_CODE))
     {
         ++feedback->ignored_frames;
         return LK_MG_FEEDBACK_IGNORED;
@@ -49,6 +58,42 @@ LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *dat
         return LK_MG_FEEDBACK_STATUS1;
     }
 
+    if (data[0] == LK_MG_ENCODER_CODE)
+    {
+        feedback->encoder = (LKMGEncoder){
+            .frames = feedback->encoder.frames + 1u,
+            .timestamp_ms = timestamp_ms,
+            .position_raw = ReadLE16(data + 2),
+            .encoder_raw = ReadLE16(data + 4),
+            .offset_raw = ReadLE16(data + 6),
+        };
+        return LK_MG_FEEDBACK_ENCODER;
+    }
+    if (data[0] == LK_MG_MULTI_ANGLE_CODE)
+    {
+        int64_t angle = 0;
+        for (unsigned i = 0; i < 7; ++i)
+            angle |= (int64_t)data[i + 1u] << (8u * i);
+        if (data[7] & 0x80u)
+            angle -= INT64_C(1) << 56;
+        feedback->multi_angle = (LKMGMultiAngle){
+            .frames = feedback->multi_angle.frames + 1u,
+            .timestamp_ms = timestamp_ms,
+            .angle_centideg = angle,
+        };
+        return LK_MG_FEEDBACK_MULTI_ANGLE;
+    }
+    if (data[0] == LK_MG_SINGLE_ANGLE_CODE)
+    {
+        feedback->single_angle = (LKMGSingleAngle){
+            .frames = feedback->single_angle.frames + 1u,
+            .timestamp_ms = timestamp_ms,
+            .angle_centideg = (uint32_t)data[4] | ((uint32_t)data[5] << 8) |
+                             ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24),
+        };
+        return LK_MG_FEEDBACK_SINGLE_ANGLE;
+    }
+
     feedback->status2 = (LKMGStatus2){
         .frames = feedback->status2.frames + 1U,
         .timestamp_ms = timestamp_ms,
@@ -62,7 +107,48 @@ LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *dat
 
 static void ReceiveStatus(CANInstance *can)
 {
-    LKMGFeedbackDecode(can->id, can->rx_buff, can->rx_len, HAL_GetTick());
+    LKMGFeedback *status = can->id;
+    const uint32_t now = HAL_GetTick();
+    const LKMGFeedbackResult result = LKMGFeedbackDecode(status, can->rx_buff, can->rx_len, now);
+    if (result == LK_MG_FEEDBACK_IGNORED || result == LK_MG_FEEDBACK_AMBIGUOUS)
+        return;
+
+    MotorFeedback feedback = {.timestamp_ms = now};
+    if (result == LK_MG_FEEDBACK_STATUS1)
+    {
+        feedback.valid = MOTOR_VALID_TEMPERATURE | MOTOR_VALID_CURRENT | MOTOR_VALID_FAULT;
+        feedback.temperature_c = status->status1.temperature_c;
+        feedback.current_a = status->status1.bus_current_ca * 0.01f;
+        feedback.current_kind = MOTOR_CURRENT_BUS;
+        feedback.fault_code = status->status1.fault_flags;
+    }
+    else if (result == LK_MG_FEEDBACK_STATUS2)
+    {
+        feedback.valid = MOTOR_VALID_TEMPERATURE | MOTOR_VALID_CURRENT | MOTOR_VALID_VELOCITY;
+        feedback.temperature_c = status->status2.temperature_c;
+        feedback.current_a = status->status2.torque_current_raw * (66.0f / 4096.0f);
+        feedback.current_kind = MOTOR_CURRENT_TORQUE;
+        feedback.velocity_rad_s = status->status2.speed_deg_s * 0.01745329252f;
+    }
+#if MC02_MG_OUTPUT_ENCODER_CONFIRMED && MC02_MG_ENCODER_COUNTS > 0
+    else if (result == LK_MG_FEEDBACK_ENCODER &&
+             status->encoder.position_raw < MC02_MG_ENCODER_COUNTS)
+    {
+        feedback.valid = MOTOR_VALID_POSITION;
+        feedback.position_rad = status->encoder.position_raw * (6.28318530718f / MC02_MG_ENCODER_COUNTS);
+    }
+#endif
+#if MC02_MG_ANGLE_FEEDBACK_CONFIRMED
+    else if (result == LK_MG_FEEDBACK_MULTI_ANGLE || result == LK_MG_FEEDBACK_SINGLE_ANGLE)
+    {
+        feedback.valid = MOTOR_VALID_POSITION;
+        const float centideg = result == LK_MG_FEEDBACK_MULTI_ANGLE ?
+            (float)status->multi_angle.angle_centideg : (float)status->single_angle.angle_centideg;
+        feedback.position_rad = centideg * 0.0001745329252f;
+    }
+#endif
+    memcpy(feedback.raw, can->rx_buff, sizeof(feedback.raw));
+    MotorManagerPublish(2, can->rx_id, &feedback);
 }
 
 bool LKMGFeedbackRegister(LKMGFeedback *feedback, FDCAN_HandleTypeDef *can_handle,

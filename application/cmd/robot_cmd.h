@@ -1,5 +1,6 @@
 #ifndef ROBOT_CMD_H
 #define ROBOT_CMD_H
+#include <stdbool.h>
 
 
 /**
@@ -13,5 +14,6 @@ void RobotCMDInit();
  * 
  */
 void RobotCMDTask();
+bool RobotCMDOnline(void);
 
 #endif // !ROBOT_CMD_H

@@ -118,7 +118,6 @@ modules/algorithm/crc8.c \
 modules/algorithm/crc16.c \
 modules/algorithm/user_lib.c \
 modules/bluetooth/HC05.c \
-modules/BMI088/bmi088.c \
 modules/imu/BMI088driver.c \
 modules/imu/BMI088Middleware.c \
 modules/imu/ins_task.c \
@@ -140,12 +139,24 @@ application/chassis/chassis.c \
 application/chassis/omni_kinematics.c \
 application/cmd/robot_cmd.c \
 application/robot.c \
-Core/Src/i2c.c
+Core/Src/i2c.c \
+application/robot_task.c \
+application/gimbal/gimbal.c \
+application/shoot/shoot.c \
+bsp/adc/bsp_adc.c \
+bsp/flash/bsp_flash.c \
+modules/algorithm/control_math.c \
+modules/safety/safety.c \
+modules/diagnostics/diagnostics.c \
+modules/motor/motor_manager.c \
+modules/motor/DMmotor/dm_feedback.c \
+modules/referee/referee_data.c \
+modules/master_machine/diagnostic_protocol.c \
+Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_iwdg.c
 
 # 保留的跃鹿通用驱动及旧应用参考，不加入当前固件入口。
 REFERENCE_SOURCES = \
-application/gimbal/gimbal.c \
-application/shoot/shoot.c \
+modules/BMI088/bmi088.c \
 modules/referee/referee_UI.c \
 modules/referee/referee_task.c \
 modules/motor/DMmotor/dmmotor.c \
@@ -224,6 +235,10 @@ C_DEFS =  \
 -DDISABLE_LOG_SYSTEM 
 
 
+ifeq ($(RTT),1)
+C_DEFS := $(filter-out -DDISABLE_LOG_SYSTEM,$(C_DEFS)) -DMC02_DEBUG_RTT=1
+endif
+
 # AS includes
 AS_INCLUDES =  \
 -ICore/Inc
@@ -247,6 +262,11 @@ C_INCLUDES =  \
 -Iapplication/shoot \
 -Iapplication/cmd \
 -Iapplication \
+-Iconfig \
+-Imodules/safety \
+-Imodules/diagnostics \
+-Ibsp/adc \
+-Ibsp/flash \
 -Ibsp/dwt \
 -Ibsp/can \
 -Ibsp/usart \
@@ -313,6 +333,12 @@ reference-objects: $(addprefix $(BUILD_DIR)/,$(notdir $(REFERENCE_SOURCES:.c=.o)
 
 
 # Generate dependency information
+GIT_REVISION := $(shell git describe --always --dirty)
+.PHONY: FORCE
+FORCE:
+$(BUILD_DIR)/diagnostics.o: FORCE
+$(BUILD_DIR)/diagnostics.o: CFLAGS += -DMC02_GIT_REVISION=\"$(GIT_REVISION)\"
+
 CFLAGS += -MMD -MP -MF"$(@:%.o=%.d)"
 
 

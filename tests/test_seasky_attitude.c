@@ -146,6 +146,40 @@ int main(void)
     assert(MasterMachineTrySendSeaSky(0u, 0x1357u, NULL, 0u));
     assert(SeaSkyDecodeFrame(in_flight, in_flight_size, &decoded));
     assert(decoded.command == 0u && decoded.flags == 0x1357u && decoded.data_size == 0u);
+
+    cdc.TxState = 0u;
+    now = 100u;
+    VisionSetAltitude(1.0f, 2.0f, 3.0f);
+    now = 121u;
+    const unsigned before_stale = submits;
+    VisionSend();
+    assert(submits == before_stale);
+    assert(MasterMachineReadUsbDiagnostics().stale_attitudes == 1u);
+    VisionSetAltitude(12.5f, -7.25f, 3.0f);
+    VisionSend();
+    assert(submits == before_stale + 1u);
+    assert(memcmp(in_flight, expected, sizeof(expected)) == 0);
+
+    const MC02DiagnosticData diagnostics = {
+        .timestamp_ms = 121u, .sequence = 8u, .validity = MC02_DIAGNOSTIC_INS_VALID,
+        .faults = 4u, .can_errors = 2u, .uart_errors = 3u, .imu_errors = 5u,
+        .usb_dropped = 6u,
+    };
+    assert(!MasterMachineTrySendDiagnostics(&diagnostics));
+    assert(memcmp(in_flight, expected, sizeof(expected)) == 0);
+    cdc.TxState = 0u;
+    assert(MasterMachineTrySendDiagnostics(&diagnostics));
+    MC02DiagnosticData diagnostic_frame;
+    assert(MC02DiagnosticDecode(in_flight, in_flight_size, &diagnostic_frame));
+    assert(diagnostic_frame.sequence == 8u && diagnostic_frame.timestamp_ms == 121u);
+    assert(!MasterMachineTrySendSeaSky(0u, 0u, data, 1u));
+    assert(MC02DiagnosticDecode(in_flight, in_flight_size, &diagnostic_frame));
+    const UsbDiagnostics usb = MasterMachineReadUsbDiagnostics();
+    assert(usb.connected && usb.tx_frames == submits && usb.tx_errors == 1u);
+    assert(usb.busy_skips >= 2u && usb.disconnected_skips == 2u);
+    assert(usb.invalid_attitudes == 3u && usb.stale_attitudes == 1u);
+    hUsbDeviceHS.dev_state = 0u;
+    assert(!MasterMachineReadUsbDiagnostics().connected);
     puts("SeaSky USB fixture, frame validation, bounded TX and reconnect passed");
     return 0;
 }

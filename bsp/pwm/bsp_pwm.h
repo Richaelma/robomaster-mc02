@@ -14,8 +14,6 @@
 
 #include "tim.h"
 #include "stdint.h"
-#include "stm32h7xx_hal_rcc.h"
-#include "stm32h723xx.h"
 #define PWM_DEVICE_CNT 16 // 最大支持的PWM实例数量
 
 /* pwm实例结构体 */
@@ -27,6 +25,7 @@ typedef struct pwm_ins_temp
     float period;                         // 周期
     float dutyratio;                      // 占空比
     void (*callback)(struct pwm_ins_temp *); // DMA传输完成回调函数
+    volatile uint32_t error_count;
     void *id;                                // 实例ID
 } PWMInstance;
 

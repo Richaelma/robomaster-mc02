@@ -1,396 +1,239 @@
+/* Based on the YueLu CAN service. MC02 uses classic CAN on all three buses. */
 #include "bsp_can.h"
-#include "main.h"
-#include "memory.h"
-#include "stdlib.h"
 #include "bsp_dwt.h"
-#include "bsp_log.h"
+#include <string.h>
 
-/* can instance ptrs storage, used for recv callback */
-// 在CAN产生接收中断会遍历数组,选出hcan和rxid与发生中断的实例相同的那个,调用其回调函数
-// @todo: 后续为每个CAN总线单独添加一个can_instance指针数组,提高回调查找的性能
-static CANInstance *can_instance[CAN_MX_REGISTER_CNT] = {NULL};
-static uint8_t idx; // 全局CAN实例索引,每次有新的模块注册会自增
+static CANInstance instances[CAN_MX_REGISTER_CNT];
+static uint8_t instance_count;
+static uint8_t filter_count[DEVICE_CAN_CNT];
+static uint8_t service_initialized;
+static uint8_t recovery_pending[DEVICE_CAN_CNT];
+static FDCAN_HandleTypeDef *const buses[] = {&hfdcan1, &hfdcan2, &hfdcan3};
+volatile CANBusDiagnostics mc02_can_diagnostics[DEVICE_CAN_CNT];
 
-/* ----------------two static function called by CANRegister()-------------------- */
-
-/**
- * @brief 添加过滤器以实现对特定id的报文的接收,会被CANRegister()调用
- *        给CAN添加过滤器后,BxCAN会根据接收到的报文的id进行消息过滤,符合规则的id会被填入FIFO触发中断
- *        对于FDCAN，设置使用特定ID模式过滤。
- *
- * @note f407的bxCAN有28个过滤器,这里将其配置为前14个过滤器给CAN1使用,后14个被CAN2使用
- *       初始化时,奇数id的模块会被分配到FIFO0,偶数id的模块会被分配到FIFO1
- *       注册到CAN1的模块使用过滤器0-13,CAN2使用过滤器14-27
- *       FDCAN的消息RAM是所有FDCAN外设共用的。
- *       H723系列FDCAN过滤器数量完全在CubeMX中自定义，因此先做一次检查，再添加即可。
- *
- * @attention 你不需要完全理解这个函数的作用,因为它主要是用于初始化,在开发过程中不需要关心底层的实现
- *            享受开发的乐趣吧!如果你真的想知道这个函数在干什么,请联系作者或自己查阅资料(请直接查阅官方的reference manual)
- *            FDCAN的教程较少，但是添加FDCAN的人已经发了一篇CSDN讲解了，可以参考一下
- *
- * @param _instance can instance owned by specific module
- */
-static void CANAddFilter(CANInstance *_instance)
+static int BusIndex(FDCAN_HandleTypeDef *handle)
 {
-
-#ifdef FDCAN
-	static uint8_t can1_filter_idx = 0, can2_filter_idx = 0 , can3_filter_idx = 0;
-	//检查是否超出过滤器设定数量上限
-	if(can1_filter_idx > hfdcan1.Init.StdFiltersNbr || can2_filter_idx>hfdcan2.Init.StdFiltersNbr || can3_filter_idx > hfdcan3.Init.StdFiltersNbr)
-	{
-		while(1)
-		{
-			//报错
-		}
-	}
-	uint8_t *filter_idx_p;
-
-	if(_instance->can_handle==&hfdcan1)
-	{
-		filter_idx_p=&can1_filter_idx;
-	}
-	else if(_instance->can_handle==&hfdcan2)
-	{
-		filter_idx_p=&can2_filter_idx;
-	}
-	else if(_instance->can_handle==&hfdcan3)
-	{
-		filter_idx_p=&can3_filter_idx;
-	}
-	else
-	{
-		while(1)
-		{
-			//报错
-		}
-	}
-
-	FDCAN_FilterTypeDef fdcan_filter_conf;
-	fdcan_filter_conf.FilterIndex=(*filter_idx_p)++;
-	//使用单个ID模式
-	fdcan_filter_conf.FilterType=FDCAN_FILTER_DUAL;
-	fdcan_filter_conf.FilterConfig=(_instance->tx_id & 1) ? FDCAN_FILTER_TO_RXFIFO0 : FDCAN_FILTER_TO_RXFIFO1;//奇数id的模块会被分配到FIFO0,偶数id的模块会被分配到FIFO1
-	fdcan_filter_conf.FilterID1=_instance->rx_id;
-	fdcan_filter_conf.FilterID2=_instance->rx_id;
-	fdcan_filter_conf.IdType=FDCAN_STANDARD_ID;
-	fdcan_filter_conf.IsCalibrationMsg=0;
-	//fdcan_filter_conf.RxBufferIndex=0;
-
-	HAL_FDCAN_ConfigFilter(_instance->can_handle, &fdcan_filter_conf);
-
-#else
-	CAN_FilterTypeDef can_filter_conf;
-	static uint8_t can1_filter_idx = 0, can2_filter_idx = 14; // 0-13给can1用,14-27给can2用
-
-	can_filter_conf.FilterMode = CAN_FILTERMODE_IDLIST;                                                       // 使用id list模式,即只有将rxid添加到过滤器中才会接收到,其他报文会被过滤
-	can_filter_conf.FilterScale = CAN_FILTERSCALE_16BIT;                                                      // 使用16位id模式,即只有低16位有效
-	can_filter_conf.FilterFIFOAssignment = (_instance->tx_id & 1) ? CAN_RX_FIFO0 : CAN_RX_FIFO1;              // 奇数id的模块会被分配到FIFO0,偶数id的模块会被分配到FIFO1
-	can_filter_conf.SlaveStartFilterBank = 14;                                                                // 从第14个过滤器开始配置从机过滤器(在STM32的BxCAN控制器中CAN2是CAN1的从机)
-	can_filter_conf.FilterIdLow = _instance->rx_id << 5;                                                      // 过滤器寄存器的低16位,因为使用STDID,所以只有低11位有效,高5位要填0
-	can_filter_conf.FilterBank = _instance->can_handle == &hcan1 ? (can1_filter_idx++) : (can2_filter_idx++); // 根据can_handle判断是CAN1还是CAN2,然后自增
-	can_filter_conf.FilterActivation = CAN_FILTER_ENABLE;                                                     // 启用过滤器
-
-	HAL_CAN_ConfigFilter(_instance->can_handle, &can_filter_conf);
-#endif
-
+    for (unsigned i = 0; i < DEVICE_CAN_CNT; ++i)
+        if (handle == buses[i])
+            return (int)i;
+    return -1;
 }
 
-/**
- * @brief 在第一个CAN实例初始化的时候会自动调用此函数,启动CAN服务
- *
- * @note 此函数会启动CAN1并开启中断
- *       FDCAN的情况下，我们采用FIFO接收方式（而不是buffer），FIFO和buffer还有queue接收方式请自行查阅H723手册
- *       FDCAN比bxCAN多了一个全局过滤器，这里配置为全部拒绝，只接受指定ID。
- *       
- */
-void CANServiceInit()
+void CANServiceInit(void)
 {
-#ifdef FDCAN
-	//可能不需要这么多中断
-	uint32_t FDCAN_RXActiveITs = FDCAN_IT_RX_FIFO0_NEW_MESSAGE|FDCAN_IT_RX_FIFO0_FULL\
-			|FDCAN_IT_RX_FIFO0_WATERMARK|FDCAN_IT_RX_FIFO0_MESSAGE_LOST \
-			|FDCAN_IT_RX_FIFO1_NEW_MESSAGE| FDCAN_IT_RX_FIFO1_FULL\
-			|FDCAN_IT_RX_FIFO1_WATERMARK|FDCAN_IT_RX_FIFO1_MESSAGE_LOST;
-
-
-	//HAL_FDCAN_ConfigClockCalibration()
-	HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan1,FDCAN_RX_FIFO0,FDCAN_RX_FIFO_OVERWRITE);
-	HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan1,FDCAN_RX_FIFO1,FDCAN_RX_FIFO_OVERWRITE);
-	HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);//全局过滤器设置
-	HAL_FDCAN_Start(&hfdcan1);
-	HAL_FDCAN_ActivateNotification(&hfdcan1,FDCAN_RXActiveITs, 0);
-
-	HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan2,FDCAN_RX_FIFO0,FDCAN_RX_FIFO_OVERWRITE);
-	HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan2,FDCAN_RX_FIFO1,FDCAN_RX_FIFO_OVERWRITE);
-	HAL_FDCAN_ConfigGlobalFilter(&hfdcan2, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
-	HAL_FDCAN_Start(&hfdcan2);
-	HAL_FDCAN_ActivateNotification(&hfdcan2,FDCAN_RXActiveITs, 0);
-
-
-	HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan3,FDCAN_RX_FIFO0,FDCAN_RX_FIFO_OVERWRITE);
-	HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan3,FDCAN_RX_FIFO1,FDCAN_RX_FIFO_OVERWRITE);
-	HAL_FDCAN_ConfigGlobalFilter(&hfdcan3, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
-	HAL_FDCAN_Start(&hfdcan3);
-	HAL_FDCAN_ActivateNotification(&hfdcan3,FDCAN_RXActiveITs, 0);
-
-
-#else
-	HAL_CAN_Start(&hcan1);
-	HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
-	HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING);
-	HAL_CAN_Start(&hcan2);
-	HAL_CAN_ActivateNotification(&hcan2, CAN_IT_RX_FIFO0_MSG_PENDING);
-	HAL_CAN_ActivateNotification(&hcan2, CAN_IT_RX_FIFO1_MSG_PENDING);
-#endif
-
+    if (service_initialized)
+        return;
+    service_initialized = 1;
+    const uint32_t interrupts = FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_RX_FIFO0_MESSAGE_LOST |
+                                FDCAN_IT_RX_FIFO1_NEW_MESSAGE | FDCAN_IT_RX_FIFO1_MESSAGE_LOST |
+                                FDCAN_IT_BUS_OFF;
+    for (unsigned i = 0; i < DEVICE_CAN_CNT; ++i)
+    {
+        FDCAN_HandleTypeDef *can = buses[i];
+        if (HAL_FDCAN_ConfigRxFifoOverwrite(can, FDCAN_RX_FIFO0, FDCAN_RX_FIFO_OVERWRITE) != HAL_OK ||
+            HAL_FDCAN_ConfigRxFifoOverwrite(can, FDCAN_RX_FIFO1, FDCAN_RX_FIFO_OVERWRITE) != HAL_OK ||
+            HAL_FDCAN_ConfigGlobalFilter(can, FDCAN_REJECT, FDCAN_REJECT,
+                                        FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK ||
+            HAL_FDCAN_Start(can) != HAL_OK ||
+            HAL_FDCAN_ActivateNotification(can, interrupts, 0) != HAL_OK)
+        {
+            ++mc02_can_diagnostics[i].init_errors;
+            continue;
+        }
+        mc02_can_diagnostics[i].started = 1;
+    }
 }
-
-/* ----------------------- two extern callable function -----------------------*/
 
 CANInstance *CANRegister(CAN_Init_Config_s *config)
 {
-    if (!idx)
+    int bus = BusIndex(config->can_handle);
+    if (bus < 0)
+        return NULL;
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
+    if (instance_count >= CAN_MX_REGISTER_CNT || config->rx_id > 0x7ffu || config->tx_id > 0x7ffu ||
+        filter_count[bus] >= config->can_handle->Init.StdFiltersNbr)
     {
-        CANServiceInit(); // 第一次注册,先进行硬件初始化
-        LOGINFO("[bsp_can] CAN Service Init");
+        ++diagnostics->registration_errors;
+        return NULL;
     }
-    if (idx >= CAN_MX_REGISTER_CNT) // 超过最大实例数
+    for (unsigned i = 0; i < instance_count; ++i)
+        if (instances[i].can_handle == config->can_handle && instances[i].rx_id == config->rx_id)
+        {
+            ++diagnostics->registration_errors;
+            return NULL;
+        }
+    CANServiceInit();
+    if (!diagnostics->started)
+        return NULL;
+
+    FDCAN_FilterTypeDef filter = {
+        .FilterIndex = filter_count[bus],
+        .FilterType = FDCAN_FILTER_DUAL,
+        .FilterConfig = (config->tx_id & 1u) ? FDCAN_FILTER_TO_RXFIFO0 : FDCAN_FILTER_TO_RXFIFO1,
+        .FilterID1 = config->rx_id,
+        .FilterID2 = config->rx_id,
+        .IdType = FDCAN_STANDARD_ID,
+    };
+    if (HAL_FDCAN_ConfigFilter(config->can_handle, &filter) != HAL_OK)
     {
-        while (1)
-        {
-        	LOGERROR("[bsp_can] CAN instance exceeded MAX num, consider balance the load of CAN bus");
-        }
-
+        ++diagnostics->registration_errors;
+        return NULL;
     }
-    for (size_t i = 0; i < idx; i++)
-    { // 重复注册 | id重复
-        if (can_instance[i]->rx_id == config->rx_id && can_instance[i]->can_handle == config->can_handle)
-        {
-            while (1)
-            {
-            	LOGERROR("[}bsp_can] CAN id crash ,tx [%d] or rx [%d] already registered", &config->tx_id, &config->rx_id);
-            }
-
-        }
-    }
-
-    CANInstance *instance = (CANInstance *)malloc(sizeof(CANInstance)); // 分配空间
-    memset(instance, 0, sizeof(CANInstance));                           // 分配的空间未必是0,所以要先清空
-    // 进行发送报文的配置
-#ifdef FDCAN
-    instance->txconf.Identifier = config->tx_id; 				// 发送id
-    instance->txconf.IdType = FDCAN_STANDARD_ID;  				// 使用标准id,扩展id则使用CAN_ID_EXT(目前没有需求)
-    instance->txconf.TxFrameType = FDCAN_DATA_FRAME,    		// 发送数据帧
-    instance->txconf.DataLength = FDCAN_DLC_BYTES_8,    		// 数据长度为8字节
-	instance->txconf.ErrorStateIndicator = FDCAN_ESI_ACTIVE,	// 兼容CAN2.0,错误状态指示器设为主动
-	instance->txconf.BitRateSwitch = FDCAN_BRS_OFF,         	// 兼容CAN2.0禁用位速率切换
-	instance->txconf.FDFormat = FDCAN_CLASSIC_CAN,          	// 使用经典CAN格式
-	instance->txconf.TxEventFifoControl = FDCAN_NO_TX_EVENTS,	// 不需要，禁用事件FIFO
-	instance->txconf.MessageMarker = 0;                     	// 不使用消息标记
-#else
-    instance->txconf.StdId = config->tx_id; // 发送id
-    instance->txconf.IDE = CAN_ID_STD;      // 使用标准id,扩展id则使用CAN_ID_EXT(目前没有需求)
-    instance->txconf.RTR = CAN_RTR_DATA;    // 发送数据帧
-    instance->txconf.DLC = 0x08;            // 默认发送长度为8
-#endif
-    // 设置回调函数和接收发送id
+    ++filter_count[bus];
+    CANInstance *instance = &instances[instance_count++];
     instance->can_handle = config->can_handle;
-    instance->tx_id = config->tx_id; // 好像没用,可以删掉
+    instance->tx_id = config->tx_id;
     instance->rx_id = config->rx_id;
-    instance->can_module_callback = config->can_module_callback;
     instance->id = config->id;
-
-    CANAddFilter(instance);         // 添加CAN过滤器规则
-    can_instance[idx++] = instance; // 将实例保存到can_instance中
-
-    return instance; // 返回can实例指针
+    instance->can_module_callback = config->can_module_callback;
+    instance->txconf = (FDCAN_TxHeaderTypeDef){
+        .Identifier = config->tx_id,
+        .IdType = FDCAN_STANDARD_ID,
+        .TxFrameType = FDCAN_DATA_FRAME,
+        .DataLength = FDCAN_DLC_BYTES_8,
+        .ErrorStateIndicator = FDCAN_ESI_ACTIVE,
+        .BitRateSwitch = FDCAN_BRS_OFF,
+        .FDFormat = FDCAN_CLASSIC_CAN,
+        .TxEventFifoControl = FDCAN_NO_TX_EVENTS,
+    };
+    return instance;
 }
 
-/* @todo 目前似乎封装过度,应该添加一个指向tx_buff的指针,tx_buff不应该由CAN instance保存 */
-/* 如果让CANinstance保存txbuff,会增加一次复制的开销 */
-uint8_t CANTransmit(CANInstance *_instance, float timeout)
+uint8_t CANTransmit(CANInstance *instance, float timeout)
 {
-    static uint32_t busy_count;
-    const uint8_t wait = timeout > 0.0f;
-    float dwt_start = 0.0f;
-    if (wait)
-        dwt_start = DWT_GetTimeline_ms();
-#ifdef FDCAN
-    while(HAL_FDCAN_GetTxFifoFreeLevel(_instance->can_handle)==0)
-#else
-    while (HAL_CAN_GetTxMailboxesFreeLevel(_instance->can_handle) == 0) // 等待邮箱空闲
-#endif
+    int bus = BusIndex(instance->can_handle);
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
+    if (diagnostics->bus_off || recovery_pending[bus])
     {
-        if (!wait)
-            return 0;
-        if (DWT_GetTimeline_ms() - dwt_start > timeout) // 超时
-        {
-            LOGWARNING("[bsp_can] CAN MAILbox full! failed to add msg to mailbox. Cnt [%d]", busy_count);
-            busy_count++;
-            return 0;
-        }
-    }
-#ifdef FDCAN
-    if (HAL_FDCAN_AddMessageToTxFifoQ(_instance->can_handle, &_instance->txconf, _instance->tx_buff))
-#else
-    // tx_mailbox会保存实际填入了这一帧消息的邮箱,但是知道是哪个邮箱发的似乎也没啥用
-    if (HAL_CAN_AddTxMessage(_instance->can_handle, &_instance->txconf, _instance->tx_buff, &_instance->tx_mailbox))
-#endif
-    {
-        if (wait)
-        {
-            LOGWARNING("[bsp_can] CAN bus BUSY! cnt:%d", busy_count);
-            busy_count++;
-        }
+        ++diagnostics->tx_errors;
         return 0;
     }
-    return 1; // 发送成功
-}
-
-void CANSetDLC(CANInstance *_instance, uint8_t length)
-{
-    // 发送长度错误!检查调用参数是否出错,或出现野指针/越界访问
-    if (length > 8 || length == 0) // 安全检查
-        while (1)
-        {
-        	LOGERROR("[bsp_can] CAN DLC error! check your code or wild pointer");
-        }
-
-    _instance->txconf.DataLength = DLC_LookUp_Table[length];
-}
-
-/* -----------------------belows are callback definitions--------------------------*/
-
-//对于FDCAN，回调函数和处理方式完全不同，因此直接用两套逻辑处理
-#ifdef FDCAN
-/**
- * @brief 此函数会被下面两个函数调用,用于处理FIFO0和FIFO1溢出中断(说明收到了新的数据)
- *        所有的实例都会被遍历,找到can_handle和rx_id相等的实例时,调用该实例的回调函数
- *
- * @param _fdhcan
- * @param fifox passed to HAL_CAN_GetRxMessage() to get mesg from a specific fifo
- */
-static void FDCANFIFOxCallback(FDCAN_HandleTypeDef *_hfdcan, uint32_t fifox)
-{
-    static FDCAN_RxHeaderTypeDef rxconf; // 同上
-	static uint16_t DataLength = 0;
-    // HAL 先按 DLC 拷贝，再由本层检查经典 CAN 的长度上限。
-    static uint8_t fdcan_rx_buff[64];
-    while (HAL_FDCAN_GetRxFifoFillLevel(_hfdcan, fifox)) // FIFO不为空,有可能在其他中断时有多帧数据进入
+    float start = timeout > 0.0f ? DWT_GetTimeline_ms() : 0.0f;
+    while (HAL_FDCAN_GetTxFifoFreeLevel(instance->can_handle) == 0)
     {
-        if (HAL_FDCAN_GetRxMessage(_hfdcan, fifox, &rxconf, fdcan_rx_buff) != HAL_OK)
-            break; // 不把上次报文误当成有效反馈。
-        DataLength = (rxconf.DataLength >> 16) & 0xFu; // 本版 HAL 以寄存器位移编码 DLC。
-        if (DataLength > 8u)
-            DataLength = 0;
-        if(rxconf.RxFrameType==FDCAN_DATA_FRAME && rxconf.IdType==FDCAN_STANDARD_ID)
+        if (timeout <= 0.0f || DWT_GetTimeline_ms() - start >= timeout)
         {
-        	for (size_t i = 0; i < idx; ++i)
-			{
-        		// 两者相等说明这是要找的实例
-				if (_hfdcan == can_instance[i]->can_handle && rxconf.Identifier == can_instance[i]->rx_id)
-				{
-					if (can_instance[i]->can_module_callback != NULL) // 回调函数不为空就调用
-					{
-						can_instance[i]->rx_len = DataLength;               // 保存接收到的数据长度
-						memcpy(can_instance[i]->rx_buff, fdcan_rx_buff, can_instance[i]->rx_len); // 消息拷贝到对应实例
-						can_instance[i]->can_module_callback(can_instance[i]);     // 触发回调进行数据解析和处理
-					}
-					return;
-				}
-			}
+            ++diagnostics->tx_errors;
+            return 0;
+        }
+    }
+    if (HAL_FDCAN_AddMessageToTxFifoQ(instance->can_handle, &instance->txconf, instance->tx_buff) != HAL_OK)
+    {
+        ++diagnostics->tx_errors;
+        return 0;
+    }
+    return 1;
+}
+
+void CANSetDLC(CANInstance *instance, uint8_t length)
+{
+    if (length > 8u)
+    {
+        ++mc02_can_diagnostics[BusIndex(instance->can_handle)].tx_errors;
+        return;
+    }
+    instance->txconf.DataLength = DLC_LookUp_Table[length];
+}
+
+static void ReceiveFIFO(FDCAN_HandleTypeDef *can, uint32_t fifo)
+{
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[BusIndex(can)];
+    FDCAN_RxHeaderTypeDef header;
+    /* HAL copies the full DLC before this layer can reject non-classic frames. */
+    uint8_t data[64];
+    while (HAL_FDCAN_GetRxFifoFillLevel(can, fifo))
+    {
+        if (HAL_FDCAN_GetRxMessage(can, fifo, &header, data) != HAL_OK)
+        {
+            ++diagnostics->rx_errors;
+            break;
+        }
+        uint32_t size = (header.DataLength >> 16) & 0xfu;
+        if (header.IdType != FDCAN_STANDARD_ID || header.RxFrameType != FDCAN_DATA_FRAME || size > 8u)
+        {
+            ++diagnostics->invalid_frames;
+            continue;
+        }
+        ++diagnostics->rx_frames;
+        for (unsigned i = 0; i < instance_count; ++i)
+        {
+            CANInstance *instance = &instances[i];
+            if (instance->can_handle == can && instance->rx_id == header.Identifier)
+            {
+                instance->rx_len = (uint8_t)size;
+                memcpy(instance->rx_buff, data, size);
+                if (instance->can_module_callback)
+                    instance->can_module_callback(instance);
+                break;
+            }
         }
     }
 }
 
-
-void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
+void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
-	/* 检查Rx FIFO 0中是否有消息丢失 */
-	if ((RxFifo0ITs & FDCAN_IT_RX_FIFO0_MESSAGE_LOST) != 0)
-	{
-		//报错
-	}
-	/* 检查是否有新消息写入Rx FIFO 0或到达一定阈值 */
-	if ((RxFifo0ITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE)||(RxFifo0ITs & FDCAN_IT_RX_FIFO0_FULL)||(RxFifo0ITs & FDCAN_IT_RX_FIFO0_WATERMARK))
-	{
-		FDCANFIFOxCallback(hfdcan, FDCAN_RX_FIFO0); // 调用我们自己写的函数来处理消息
-	}
-}
-void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
-{
-	/* 检查Rx FIFO 1中是否有消息丢失 */
-	if ((RxFifo1ITs & FDCAN_IT_RX_FIFO1_MESSAGE_LOST) != 0)
-	{
-		//报错
-	}
-	/* 检查是否有新消息写入Rx FIFO 1或到达一定阈值 */
-	if ((RxFifo1ITs & FDCAN_IT_RX_FIFO1_NEW_MESSAGE)||(RxFifo1ITs & FDCAN_IT_RX_FIFO1_FULL)||(RxFifo1ITs & FDCAN_IT_RX_FIFO1_WATERMARK))
-	{
-		FDCANFIFOxCallback(hfdcan, FDCAN_RX_FIFO1); // 调用我们自己写的函数来处理消息
-	}
+    if (interrupts & FDCAN_IT_RX_FIFO0_MESSAGE_LOST)
+        ++mc02_can_diagnostics[BusIndex(can)].rx_lost;
+    ReceiveFIFO(can, FDCAN_RX_FIFO0);
 }
 
-
-#else
-
-
-/**
-* @brief 此函数会被下面两个函数调用,用于处理FIFO0和FIFO1溢出中断(说明收到了新的数据)
-*        所有的实例都会被遍历,找到can_handle和rx_id相等的实例时,调用该实例的回调函数
-*
-* @param _hcan
-* @param fifox passed to HAL_CAN_GetRxMessage() to get mesg from a specific fifo
-*/
-static void CANFIFOxCallback(CAN_HandleTypeDef *_hcan, uint32_t fifox)
+void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
-   static CAN_RxHeaderTypeDef rxconf; // 同上
-   uint8_t can_rx_buff[8];
-   while (HAL_CAN_GetRxFifoFillLevel(_hcan, fifox)) // FIFO不为空,有可能在其他中断时有多帧数据进入
-   {
-       HAL_CAN_GetRxMessage(_hcan, fifox, &rxconf, can_rx_buff); // 从FIFO中获取数据
-       for (size_t i = 0; i < idx; ++i)
-       { // 两者相等说明这是要找的实例
-           if (_hcan == can_instance[i]->can_handle && rxconf.StdId == can_instance[i]->rx_id)
-           {
-               if (can_instance[i]->can_module_callback != NULL) // 回调函数不为空就调用
-               {
-                   can_instance[i]->rx_len = rxconf.DLC;                      // 保存接收到的数据长度
-                   memcpy(can_instance[i]->rx_buff, can_rx_buff, rxconf.DLC); // 消息拷贝到对应实例
-                   can_instance[i]->can_module_callback(can_instance[i]);     // 触发回调进行数据解析和处理
-               }
-               return;
-           }
-       }
-   }
+    if (interrupts & FDCAN_IT_RX_FIFO1_MESSAGE_LOST)
+        ++mc02_can_diagnostics[BusIndex(can)].rx_lost;
+    ReceiveFIFO(can, FDCAN_RX_FIFO1);
 }
 
-/**
-* @brief 注意,STM32的两个CAN设备共享两个FIFO
-* 下面两个函数是HAL库中的回调函数,他们被HAL声明为__weak,这里对他们进行重载(重写)
-* 当FIFO0或FIFO1溢出时会调用这两个函数
-*/
-// 下面的函数会调用CANFIFOxCallback()来进一步处理来自特定CAN设备的消息
-
-/**
-* @brief rx fifo callback. Once FIFO_0 is full,this func would be called
-*
-* @param hcan CAN handle indicate which device the oddest mesg in FIFO_0 comes from
-*/
-void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
+void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
-   CANFIFOxCallback(hcan, CAN_RX_FIFO0); // 调用我们自己写的函数来处理消息
+    int bus = BusIndex(can);
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
+    FDCAN_ProtocolStatusTypeDef status;
+    if ((interrupts & FDCAN_IT_BUS_OFF) && HAL_FDCAN_GetProtocolStatus(can, &status) == HAL_OK)
+    {
+        if (status.BusOff && !diagnostics->bus_off)
+        {
+            ++diagnostics->bus_off_events;
+            recovery_pending[bus] = 1;
+        }
+        diagnostics->bus_off = status.BusOff;
+    }
 }
 
-/**
-* @brief rx fifo callback. Once FIFO_1 is full,this func would be called
-*
-* @param hcan CAN handle indicate which device the oddest mesg in FIFO_1 comes from
-*/
-void HAL_CAN_RxFifo1MsgPendingCallback(CAN_HandleTypeDef *hcan)
+void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef *can)
 {
-   CANFIFOxCallback(hcan, CAN_RX_FIFO1); // 调用我们自己写的函数来处理消息
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[BusIndex(can)];
+    diagnostics->last_hal_error = can->ErrorCode;
+    ++diagnostics->rx_errors;
 }
 
-
-#endif
+void CANServiceTask(void)
+{
+    for (unsigned i = 0; i < DEVICE_CAN_CNT; ++i)
+    {
+        if (!mc02_can_diagnostics[i].started)
+            continue;
+        FDCAN_ErrorCountersTypeDef counters;
+        if (HAL_FDCAN_GetErrorCounters(buses[i], &counters) == HAL_OK)
+        {
+            mc02_can_diagnostics[i].tx_error_count = counters.TxErrorCnt;
+            mc02_can_diagnostics[i].rx_error_count = counters.RxErrorCnt;
+        }
+        FDCAN_ProtocolStatusTypeDef status;
+        if (HAL_FDCAN_GetProtocolStatus(buses[i], &status) == HAL_OK)
+            mc02_can_diagnostics[i].bus_off = status.BusOff;
+        if (recovery_pending[i])
+        {
+            ++mc02_can_diagnostics[i].recovery_attempts;
+            /* Cancel pre-fault commands before initiating ISO bus-off recovery. */
+            if (recovery_pending[i] == 1u)
+            {
+                HAL_FDCAN_AbortTxRequest(buses[i], 0xffffffffu);
+                if (HAL_FDCAN_Stop(buses[i]) == HAL_OK)
+                    recovery_pending[i] = 2;
+            }
+            if (recovery_pending[i] == 2u && HAL_FDCAN_Start(buses[i]) == HAL_OK)
+                recovery_pending[i] = 0;
+        }
+    }
+}

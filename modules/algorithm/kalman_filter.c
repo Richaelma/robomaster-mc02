@@ -144,121 +144,74 @@ void Kalman_Filter_Init(KalmanFilter_t *kf, uint8_t xhatSize, uint8_t uSize, uin
 {
     sizeof_float = sizeof(float);
     sizeof_double = sizeof(double);
-
+    const size_t n = xhatSize, z = zSize, u = uSize;
+    const size_t temporary = n > z ? n : z;
+    const size_t flags_bytes = (2u * z + sizeof(float) - 1u) & ~(sizeof(float) - 1u);
+    const size_t floats = 4u * n + 4u * z + 2u * u + 5u * n * n + n * u +
+                          3u * n * z + z * z + 3u * temporary * temporary + 2u * temporary;
+    const size_t bytes = flags_bytes + floats * sizeof(float);
+    /* One initialization allocation, reused for same-sized resets. */
+    if (kf->Storage == NULL)
+    {
+        kf->Storage = user_malloc(bytes);
+        kf->StorageBytes = bytes;
+    }
+    if (kf->Storage == NULL || kf->StorageBytes < bytes || n == 0u || z == 0u)
+    {
+        kf->Initialized = 0u;
+        kf->MatStatus = ARM_MATH_ARGUMENT_ERROR;
+        return;
+    }
+    memset(kf->Storage, 0, kf->StorageBytes);
     kf->xhatSize = xhatSize;
     kf->uSize = uSize;
     kf->zSize = zSize;
+    kf->MeasurementValidNum = 0u;
+    kf->MeasurementMap = kf->Storage;
+    kf->temp = (uint8_t *)kf->Storage + z;
+    float *cursor = (float *)((uint8_t *)kf->Storage + flags_bytes);
 
-    kf->MeasurementValidNum = 0;
-
-    // measurement flags
-    kf->MeasurementMap = (uint8_t *)user_malloc(sizeof(uint8_t) * zSize);
-    memset(kf->MeasurementMap, 0, sizeof(uint8_t) * zSize);
-    kf->MeasurementDegree = (float *)user_malloc(sizeof_float * zSize);
-    memset(kf->MeasurementDegree, 0, sizeof_float * zSize);
-    kf->MatR_DiagonalElements = (float *)user_malloc(sizeof_float * zSize);
-    memset(kf->MatR_DiagonalElements, 0, sizeof_float * zSize);
-    kf->StateMinVariance = (float *)user_malloc(sizeof_float * xhatSize);
-    memset(kf->StateMinVariance, 0, sizeof_float * xhatSize);
-    kf->temp = (uint8_t *)user_malloc(sizeof(uint8_t) * zSize);
-    memset(kf->temp, 0, sizeof(uint8_t) * zSize);
-
-    // filter data
-    kf->FilteredValue = (float *)user_malloc(sizeof_float * xhatSize);
-    memset(kf->FilteredValue, 0, sizeof_float * xhatSize);
-    kf->MeasuredVector = (float *)user_malloc(sizeof_float * zSize);
-    memset(kf->MeasuredVector, 0, sizeof_float * zSize);
-    kf->ControlVector = (float *)user_malloc(sizeof_float * uSize);
-    memset(kf->ControlVector, 0, sizeof_float * uSize);
-
-    // xhat x(k|k)
-    kf->xhat_data = (float *)user_malloc(sizeof_float * xhatSize);
-    memset(kf->xhat_data, 0, sizeof_float * xhatSize);
-    Matrix_Init(&kf->xhat, kf->xhatSize, 1, (float *)kf->xhat_data);
-
-    // xhatminus x(k|k-1)
-    kf->xhatminus_data = (float *)user_malloc(sizeof_float * xhatSize);
-    memset(kf->xhatminus_data, 0, sizeof_float * xhatSize);
-    Matrix_Init(&kf->xhatminus, kf->xhatSize, 1, (float *)kf->xhatminus_data);
-
-    if (uSize != 0)
-    {
-        // control vector u
-        kf->u_data = (float *)user_malloc(sizeof_float * uSize);
-        memset(kf->u_data, 0, sizeof_float * uSize);
-        Matrix_Init(&kf->u, kf->uSize, 1, (float *)kf->u_data);
-    }
-
-    // measurement vector z
-    kf->z_data = (float *)user_malloc(sizeof_float * zSize);
-    memset(kf->z_data, 0, sizeof_float * zSize);
-    Matrix_Init(&kf->z, kf->zSize, 1, (float *)kf->z_data);
-
-    // covariance matrix P(k|k)
-    kf->P_data = (float *)user_malloc(sizeof_float * xhatSize * xhatSize);
-    memset(kf->P_data, 0, sizeof_float * xhatSize * xhatSize);
-    Matrix_Init(&kf->P, kf->xhatSize, kf->xhatSize, (float *)kf->P_data);
-
-    // create covariance matrix P(k|k-1)
-    kf->Pminus_data = (float *)user_malloc(sizeof_float * xhatSize * xhatSize);
-    memset(kf->Pminus_data, 0, sizeof_float * xhatSize * xhatSize);
-    Matrix_Init(&kf->Pminus, kf->xhatSize, kf->xhatSize, (float *)kf->Pminus_data);
-
-    // state transition matrix F FT
-    kf->F_data = (float *)user_malloc(sizeof_float * xhatSize * xhatSize);
-    kf->FT_data = (float *)user_malloc(sizeof_float * xhatSize * xhatSize);
-    memset(kf->F_data, 0, sizeof_float * xhatSize * xhatSize);
-    memset(kf->FT_data, 0, sizeof_float * xhatSize * xhatSize);
-    Matrix_Init(&kf->F, kf->xhatSize, kf->xhatSize, (float *)kf->F_data);
-    Matrix_Init(&kf->FT, kf->xhatSize, kf->xhatSize, (float *)kf->FT_data);
-
-    if (uSize != 0)
-    {
-        // control matrix B
-        kf->B_data = (float *)user_malloc(sizeof_float * xhatSize * uSize);
-        memset(kf->B_data, 0, sizeof_float * xhatSize * uSize);
-        Matrix_Init(&kf->B, kf->xhatSize, kf->uSize, (float *)kf->B_data);
-    }
-
-    // measurement matrix H
-    kf->H_data = (float *)user_malloc(sizeof_float * zSize * xhatSize);
-    kf->HT_data = (float *)user_malloc(sizeof_float * xhatSize * zSize);
-    memset(kf->H_data, 0, sizeof_float * zSize * xhatSize);
-    memset(kf->HT_data, 0, sizeof_float * xhatSize * zSize);
-    Matrix_Init(&kf->H, kf->zSize, kf->xhatSize, (float *)kf->H_data);
-    Matrix_Init(&kf->HT, kf->xhatSize, kf->zSize, (float *)kf->HT_data);
-
-    // process noise covariance matrix Q
-    kf->Q_data = (float *)user_malloc(sizeof_float * xhatSize * xhatSize);
-    memset(kf->Q_data, 0, sizeof_float * xhatSize * xhatSize);
-    Matrix_Init(&kf->Q, kf->xhatSize, kf->xhatSize, (float *)kf->Q_data);
-
-    // measurement noise covariance matrix R
-    kf->R_data = (float *)user_malloc(sizeof_float * zSize * zSize);
-    memset(kf->R_data, 0, sizeof_float * zSize * zSize);
-    Matrix_Init(&kf->R, kf->zSize, kf->zSize, (float *)kf->R_data);
-
-    // kalman gain K
-    kf->K_data = (float *)user_malloc(sizeof_float * xhatSize * zSize);
-    memset(kf->K_data, 0, sizeof_float * xhatSize * zSize);
-    Matrix_Init(&kf->K, kf->xhatSize, kf->zSize, (float *)kf->K_data);
-
-    kf->S_data = (float *)user_malloc(sizeof_float * kf->xhatSize * kf->xhatSize);
-    kf->temp_matrix_data = (float *)user_malloc(sizeof_float * kf->xhatSize * kf->xhatSize);
-    kf->temp_matrix_data1 = (float *)user_malloc(sizeof_float * kf->xhatSize * kf->xhatSize);
-    kf->temp_vector_data = (float *)user_malloc(sizeof_float * kf->xhatSize);
-    kf->temp_vector_data1 = (float *)user_malloc(sizeof_float * kf->xhatSize);
-    Matrix_Init(&kf->S, kf->xhatSize, kf->xhatSize, (float *)kf->S_data);
-    Matrix_Init(&kf->temp_matrix, kf->xhatSize, kf->xhatSize, (float *)kf->temp_matrix_data);
-    Matrix_Init(&kf->temp_matrix1, kf->xhatSize, kf->xhatSize, (float *)kf->temp_matrix_data1);
-    Matrix_Init(&kf->temp_vector, kf->xhatSize, 1, (float *)kf->temp_vector_data);
-    Matrix_Init(&kf->temp_vector1, kf->xhatSize, 1, (float *)kf->temp_vector_data1);
-
-    kf->SkipEq1 = 0;
-    kf->SkipEq2 = 0;
-    kf->SkipEq3 = 0;
-    kf->SkipEq4 = 0;
-    kf->SkipEq5 = 0;
+#define TAKE_VECTOR(field, count) do { kf->field = cursor; cursor += (count); } while (0)
+#define TAKE_MATRIX(field, rows, cols) do { \
+        TAKE_VECTOR(field##_data, (rows) * (cols)); \
+        Matrix_Init(&kf->field, (rows), (cols), kf->field##_data); \
+    } while (0)
+    TAKE_VECTOR(MeasurementDegree, z);
+    TAKE_VECTOR(MatR_DiagonalElements, z);
+    TAKE_VECTOR(StateMinVariance, n);
+    TAKE_VECTOR(FilteredValue, n);
+    TAKE_VECTOR(MeasuredVector, z);
+    TAKE_VECTOR(ControlVector, u);
+    TAKE_MATRIX(xhat, n, 1u);
+    TAKE_MATRIX(xhatminus, n, 1u);
+    TAKE_MATRIX(u, u, 1u);
+    TAKE_MATRIX(z, z, 1u);
+    TAKE_MATRIX(P, n, n);
+    TAKE_MATRIX(Pminus, n, n);
+    TAKE_MATRIX(F, n, n);
+    TAKE_MATRIX(FT, n, n);
+    TAKE_MATRIX(B, n, u);
+    TAKE_MATRIX(H, z, n);
+    TAKE_MATRIX(HT, n, z);
+    TAKE_MATRIX(Q, n, n);
+    TAKE_MATRIX(R, z, z);
+    TAKE_MATRIX(K, n, z);
+    TAKE_MATRIX(S, temporary, temporary);
+    TAKE_MATRIX(temp_matrix, temporary, temporary);
+    TAKE_VECTOR(temp_matrix_data1, temporary * temporary);
+    Matrix_Init(&kf->temp_matrix1, temporary, temporary, kf->temp_matrix_data1);
+    TAKE_MATRIX(temp_vector, temporary, 1u);
+    TAKE_VECTOR(temp_vector_data1, temporary);
+    Matrix_Init(&kf->temp_vector1, temporary, 1u, kf->temp_vector_data1);
+#undef TAKE_MATRIX
+#undef TAKE_VECTOR
+    kf->SkipEq1 = 0u;
+    kf->SkipEq2 = 0u;
+    kf->SkipEq3 = 0u;
+    kf->SkipEq4 = 0u;
+    kf->SkipEq5 = 0u;
+    kf->MatStatus = ARM_MATH_SUCCESS;
+    kf->Initialized = 1u;
 }
 
 void Kalman_Filter_Measure(KalmanFilter_t *kf)

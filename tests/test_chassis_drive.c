@@ -102,7 +102,7 @@ uint8_t PubPushMessage(Publisher_t *publisher, void *data)
     return 1;
 }
 
-void HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *can, const FDCAN_FilterTypeDef *filter)
+int HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *can, const FDCAN_FilterTypeDef *filter)
 {
     assert(can == &hfdcan1 && filter_count < sizeof(feedback_ids) / sizeof(feedback_ids[0]));
     assert(filter->FilterType == FDCAN_FILTER_DUAL && filter->IdType == FDCAN_STANDARD_ID);
@@ -110,29 +110,34 @@ void HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *can, const FDCAN_FilterTypeDef 
     assert(filter->FilterConfig ==
            ((filter->FilterID1 & 1U) ? FDCAN_FILTER_TO_RXFIFO0 : FDCAN_FILTER_TO_RXFIFO1));
     feedback_ids[filter_count++] = filter->FilterID1;
+    return HAL_OK;
 }
 
-void HAL_FDCAN_ConfigRxFifoOverwrite(FDCAN_HandleTypeDef *can, uint32_t fifo, uint32_t mode)
+int HAL_FDCAN_ConfigRxFifoOverwrite(FDCAN_HandleTypeDef *can, uint32_t fifo, uint32_t mode)
 {
     (void)can;
     (void)fifo;
     (void)mode;
+    return HAL_OK;
 }
 
-void HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *can, uint32_t non_matching_std,
+int HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *can, uint32_t non_matching_std,
                                   uint32_t non_matching_ext, uint32_t remote_std, uint32_t remote_ext)
 {
     (void)can;
     assert(non_matching_std == FDCAN_REJECT && non_matching_ext == FDCAN_REJECT);
     assert(remote_std == FDCAN_REJECT_REMOTE && remote_ext == FDCAN_REJECT_REMOTE);
+    return HAL_OK;
 }
 
-void HAL_FDCAN_Start(FDCAN_HandleTypeDef *can) { (void)can; }
-void HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *can, uint32_t interrupts, uint32_t buffer)
+int HAL_FDCAN_Start(FDCAN_HandleTypeDef *can) { (void)can;     return HAL_OK;
+}
+int HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *can, uint32_t interrupts, uint32_t buffer)
 {
     (void)can;
     (void)interrupts;
     (void)buffer;
+    return HAL_OK;
 }
 
 uint32_t HAL_FDCAN_GetTxFifoFreeLevel(FDCAN_HandleTypeDef *can)
@@ -369,6 +374,13 @@ static void TestConfirmedProfile(void)
         Rearm();
     }
     assert(clock_reads == 0);
+    // A brief bus-off that recovers before the feedback deadline still requires manual rearm.
+    ++mc02_can_diagnostics[0].bus_off_events;
+    ExpectOutput(0, 0, 0, 0);
+    Request(true, false);
+    assert(feedback.wheel_fault_latched);
+    ReceiveHealthyWheels(0, 4);
+    Rearm();
     TestWheelIntegralReset();
 }
 #elif MC02_CHASSIS_FEEDBACK_ONLY
@@ -411,6 +423,8 @@ static void TestDefaultAndFeedbackFormats(void)
         .can_init_config = {.can_handle = &hfdcan1, .tx_id = 1},
     };
     DJIMotorInstance *legacy = DJIMotorInit(&config);
+    assert(legacy && legacy->stop_flag == MOTOR_STOP);
+    DJIMotorEnable(legacy);
     assert(legacy != NULL);
     DJIMotorSetRef(legacy, 123.0f);
     ExpectOutput(123, 0, 0, 0);
@@ -459,3 +473,17 @@ int main(void)
 #endif
     return 0;
 }
+
+int HAL_FDCAN_Stop(FDCAN_HandleTypeDef *can) { (void)can; return HAL_OK; }
+int HAL_FDCAN_GetErrorCounters(FDCAN_HandleTypeDef *can, FDCAN_ErrorCountersTypeDef *counters)
+{
+    (void)can;
+    *counters = (FDCAN_ErrorCountersTypeDef){0};
+    return HAL_OK;
+}
+
+int HAL_FDCAN_GetProtocolStatus(FDCAN_HandleTypeDef *can, FDCAN_ProtocolStatusTypeDef *status)
+{ (void)can; status->BusOff = 0; return HAL_OK; }
+
+int HAL_FDCAN_AbortTxRequest(FDCAN_HandleTypeDef *can, uint32_t buffers)
+{ (void)can; (void)buffers; return HAL_OK; }

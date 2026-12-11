@@ -1,3 +1,5 @@
+#ifndef BSP_IIC_H
+#define BSP_IIC_H
 #include "i2c.h"
 #include "stdint.h"
 
@@ -26,7 +28,7 @@ typedef enum
 typedef enum
 {
     IIC_SEQ_RELEASE,    // 完成传输后释放总线占有权,这是默认的传输方式
-    IIC_SEQ_HOLDON = 0, // 保持总线占有权不释放,只支持IT和DMA模式
+    IIC_SEQ_HOLDON, // 保持总线占有权不释放,只支持IT和DMA模式
 } IIC_Seq_Mode_e;
 
 /* i2c实例 */
@@ -37,9 +39,11 @@ typedef struct iic_temp_s
 
     IIC_Work_Mode_e work_mode;             // 工作模式
     uint8_t *rx_buffer;                    // 接收缓冲区指针
-    uint8_t rx_len;                        // 接收长度
+    uint16_t rx_len;                        // 接收长度
     void (*callback)(struct iic_temp_s *); // 接收完成后的回调函数
 
+    volatile uint32_t error_count;
+    volatile HAL_StatusTypeDef last_status;
     void *id; // 用于标识i2c instance
 } IICInstance;
 
@@ -104,3 +108,5 @@ void IICReceive(IICInstance *iic, uint8_t *data, uint16_t size, IIC_Seq_Mode_e m
  * @param mem8bit_flag 从机内存地址是否为8位
  */
 void IICAccessMem(IICInstance *iic, uint16_t mem_addr, uint8_t *data, uint16_t size, IIC_Mem_Mode_e mode, uint8_t mem8bit_flag);
+
+#endif

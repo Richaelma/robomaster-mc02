@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 static PWMInstance *buzzer;
+volatile uint32_t mc02_buzzer_init_errors;
 // static uint8_t idx;
 static BuzzzerInstance *buzzer_list[BUZZER_DEVICE_CNT] = {0};
 
@@ -21,6 +22,8 @@ void BuzzerInit()
         .period = 0.001,
     };
     buzzer = PWMRegister(&buzzer_config);
+    if (!buzzer)
+        ++mc02_buzzer_init_errors;
 }
 
 BuzzzerInstance *BuzzerRegister(Buzzer_config_s *config)
@@ -47,6 +50,8 @@ void AlarmSetStatus(BuzzzerInstance *buzzer, AlarmState_e state)
 
 void BuzzerTask()
 {
+    if (!buzzer)
+        return;
     BuzzzerInstance *buzz;
     for (size_t i = 0; i < BUZZER_DEVICE_CNT; ++i)
     {

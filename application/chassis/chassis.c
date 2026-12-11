@@ -16,6 +16,7 @@
 #include "message_center.h"
 #include <math.h>
 #include <stddef.h>
+#include "safety.h"
 
 static Publisher_t *chassis_pub;
 static Subscriber_t *chassis_sub;
@@ -134,15 +135,10 @@ static void UpdateWheelDrive(const Chassis_Ctrl_Cmd_s *command, bool received)
         drive_fault |= DJIMotorTakeDriveFault(wheel_motors[wheel]);
     }
 
+    const bool drive = SafetyUpdateChassis(online_mask, drive_fault != 0,
+                                            clear_requested, targets_valid);
     chassis_feedback_data.wheel_online_mask = online_mask;
-    if (online_mask != MC02_CHASSIS_ALL_WHEELS_MASK)
-        chassis_feedback_data.wheel_fault_latched = 1U;
-    else if (clear_requested)
-        chassis_feedback_data.wheel_fault_latched = 0U;
-    else if (drive_fault)
-        chassis_feedback_data.wheel_fault_latched = 1U;
-
-    const bool drive = targets_valid && chassis_feedback_data.wheel_fault_latched == 0U;
+    chassis_feedback_data.wheel_fault_latched = mc02_safety.wheel_fault_latched;
     for (size_t wheel = 0; wheel < OMNI_WHEEL_COUNT; ++wheel)
     {
         if (drive)
@@ -200,4 +196,13 @@ void ChassisTask(void)
     (void)received;
 #endif
     PubPushMessage(chassis_pub, &chassis_feedback_data);
+}
+
+bool ChassisConfigurationValid(void)
+{
+#if MC02_CHASSIS_PROFILE_CONFIRMED
+    return wheels_configured;
+#else
+    return false;
+#endif
 }

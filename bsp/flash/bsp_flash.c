@@ -1,289 +1,85 @@
 #include "bsp_flash.h"
-#include "main.h"
-#include "string.h"
+#include <string.h>
 
-static uint32_t ger_sector(uint32_t address);
+volatile uint32_t mc02_flash_error;
+extern uint32_t _sidata, _sdata, _edata;
 
-/**
-  * @brief          erase flash
-  * @param[in]      address: flash address
-  * @param[in]      len: page num
-  * @retval         none
-  */
-/**
-  * @brief          擦除flash
-  * @param[in]      address: flash 地址
-  * @param[in]      len: 页数量
-  * @retval         none
-  */
-void flash_erase_address(uint32_t address, uint16_t len)
+static uint32_t ImageEnd(void)
 {
-    FLASH_EraseInitTypeDef flash_erase;
-    uint32_t error;
-
-    flash_erase.Sector = ger_sector(address);
-    flash_erase.TypeErase = FLASH_TYPEERASE_SECTORS;
-    flash_erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
-    flash_erase.NbSectors = len;
-
-    HAL_FLASH_Unlock();
-    HAL_FLASHEx_Erase(&flash_erase, &error);
-    HAL_FLASH_Lock();
+    return (uint32_t)(uintptr_t)&_sidata +
+           (uint32_t)((uintptr_t)&_edata - (uintptr_t)&_sdata);
 }
 
-/**
-  * @brief          write data to one page of flash
-  * @param[in]      start_address: flash address
-  * @param[in]      buf: data point
-  * @param[in]      len: data num
-  * @retval         success 0, fail -1
-  */
-/**
-  * @brief          往一页flash写数据
-  * @param[in]      start_address: flash 地址
-  * @param[in]      buf: 数据指针
-  * @param[in]      len: 数据长度
-  * @retval         success 0, fail -1
-  */
-int8_t flash_write_single_address(uint32_t start_address, uint32_t *buf, uint32_t len)
-{
-    static uint32_t uw_address;
-    static uint32_t end_address;
-    static uint32_t *data_buf;
-    static uint32_t data_len;
-
-    HAL_FLASH_Unlock();
-
-    uw_address = start_address;
-    end_address = get_next_flash_address(start_address);
-    data_buf = buf;
-    data_len = 0;
-
-    while (uw_address <= end_address)
-    {
-
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD,uw_address, *data_buf) == HAL_OK)
-        {
-            uw_address += 4;
-            data_buf++;
-            data_len++;
-            if (data_len == len)
-            {
-                break;
-            }
-        }
-        else
-        {
-            HAL_FLASH_Lock();
-            return -1;
-        }
-    }
-
-    HAL_FLASH_Lock();
-    return 0;
-}
-
-/**
-  * @brief          write data to some pages of flash
-  * @param[in]      start_address: flash start address
-  * @param[in]      end_address: flash end address
-  * @param[in]      buf: data point
-  * @param[in]      len: data num
-  * @retval         success 0, fail -1
-  */
-/**
-  * @brief          往几页flash写数据
-  * @param[in]      start_address: flash 开始地址
-  * @param[in]      end_address: flash 结束地址
-  * @param[in]      buf: 数据指针
-  * @param[in]      len: 数据长度
-  * @retval         success 0, fail -1
-  */
-int8_t flash_write_muli_address(uint32_t start_address, uint32_t end_address, uint32_t *buf, uint32_t len)
-{
-    uint32_t uw_address = 0;
-    uint32_t *data_buf;
-    uint32_t data_len;
-
-    HAL_FLASH_Unlock();
-
-    uw_address = start_address;
-    data_buf = buf;
-    data_len = 0;
-    while (uw_address <= end_address)
-    {
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD,uw_address, *data_buf) == HAL_OK)
-        {
-            uw_address += 4;
-            data_buf++;
-            data_len++;
-            if (data_len == len)
-            {
-                break;
-            }
-        }
-        else
-        {
-            HAL_FLASH_Lock();
-            return -1;
-        }
-    }
-
-    HAL_FLASH_Lock(); 
-    return 0;
-}
-
-
-/**
-  * @brief          read data for flash
-  * @param[in]      address: flash address
-  * @param[out]     buf: data point
-  * @param[in]      len: data num
-  * @retval         none
-  */
-/**
-  * @brief          从flash读数据
-  * @param[in]      start_address: flash 地址
-  * @param[out]     buf: 数据指针
-  * @param[in]      len: 数据长度
-  * @retval         none
-  */
-void flash_read(uint32_t address, uint32_t *buf, uint32_t len)
-{
-    memcpy(buf, (void*)address, len *4);
-}
-
-
-/**
-  * @brief          get the sector number of flash
-  * @param[in]      address: flash address
-  * @retval         sector number
-  */
-/**
-  * @brief          获取flash的sector号
-  * @param[in]      address: flash 地址
-  * @retval         sector号
-  */
-static uint32_t ger_sector(uint32_t address)
-{
-    uint32_t sector = 0;
-    if ((address < ADDR_FLASH_SECTOR_1) && (address >= ADDR_FLASH_SECTOR_0))
-    {
-        sector = FLASH_SECTOR_0;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_2) && (address >= ADDR_FLASH_SECTOR_1))
-    {
-        sector = FLASH_SECTOR_1;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_3) && (address >= ADDR_FLASH_SECTOR_2))
-    {
-        sector = FLASH_SECTOR_2;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_4) && (address >= ADDR_FLASH_SECTOR_3))
-    {
-        sector = FLASH_SECTOR_3;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_5) && (address >= ADDR_FLASH_SECTOR_4))
-    {
-        sector = FLASH_SECTOR_4;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_6) && (address >= ADDR_FLASH_SECTOR_5))
-    {
-        sector = FLASH_SECTOR_5;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_7) && (address >= ADDR_FLASH_SECTOR_6))
-    {
-        sector = FLASH_SECTOR_6;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_8) && (address >= ADDR_FLASH_SECTOR_7))
-    {
-        sector = FLASH_SECTOR_7;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_9) && (address >= ADDR_FLASH_SECTOR_8))
-    {
-        sector = FLASH_SECTOR_8;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_10) && (address >= ADDR_FLASH_SECTOR_9))
-    {
-        sector = FLASH_SECTOR_9;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_11) && (address >= ADDR_FLASH_SECTOR_10))
-    {
-        sector = FLASH_SECTOR_10;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_12) && (address >= ADDR_FLASH_SECTOR_11))
-    {
-        sector = FLASH_SECTOR_11;
-    }
-    else
-    {
-        sector = FLASH_SECTOR_11;
-    }
-
-    return sector;
-}
-
-/**
-  * @brief          get the next page flash address
-  * @param[in]      address: flash address
-  * @retval         next page flash address
-  */
-/**
-  * @brief          获取下一页flash地址
-  * @param[in]      address: flash 地址
-  * @retval         下一页flash地址
-  */
 uint32_t get_next_flash_address(uint32_t address)
 {
-    uint32_t sector = 0;
+    if (address < FLASH_BASE || address >= FLASH_END_ADDR)
+        return 0;
+    return FLASH_BASE + (((address - FLASH_BASE) / FLASH_SECTOR_SIZE) + 1u) * FLASH_SECTOR_SIZE;
+}
 
-    if ((address < ADDR_FLASH_SECTOR_1) && (address >= ADDR_FLASH_SECTOR_0))
+void flash_erase_address(uint32_t address, uint16_t len)
+{
+    mc02_flash_error = HAL_ERROR;
+    if (address < ImageEnd() || address >= FLASH_END_ADDR ||
+        (address - FLASH_BASE) % FLASH_SECTOR_SIZE != 0 || !len ||
+        len > (FLASH_END_ADDR - address) / FLASH_SECTOR_SIZE)
+        return;
+    FLASH_EraseInitTypeDef erase = {
+        .TypeErase = FLASH_TYPEERASE_SECTORS,
+        .Banks = FLASH_BANK_1,
+        .Sector = (address - FLASH_BASE) / FLASH_SECTOR_SIZE,
+        .NbSectors = len,
+        .VoltageRange = FLASH_VOLTAGE_RANGE_3,
+    };
+    uint32_t sector_error;
+    if (HAL_FLASH_Unlock() != HAL_OK)
+        return;
+    HAL_StatusTypeDef status = HAL_FLASHEx_Erase(&erase, &sector_error);
+    mc02_flash_error = status == HAL_OK ? 0 : HAL_FLASH_GetError();
+    HAL_FLASH_Lock();
+}
+
+int8_t flash_write_muli_address(uint32_t address, uint32_t end_address, uint32_t *buf, uint32_t len)
+{
+    mc02_flash_error = HAL_ERROR;
+    if (address < ImageEnd() || address >= FLASH_END_ADDR || address % 32u != 0 ||
+        end_address < address || end_address >= FLASH_END_ADDR || !len ||
+        len > (end_address - address + 1u) / 4u ||
+        ((len + 7u) / 8u) > (end_address - address + 1u) / 32u)
+        return -1;
+    if (HAL_FLASH_Unlock() != HAL_OK)
+        return -1;
+    HAL_StatusTypeDef status = HAL_OK;
+    while (len && status == HAL_OK)
     {
-        sector = ADDR_FLASH_SECTOR_1;
+        uint32_t word[8] __attribute__((aligned(32)));
+        const uint32_t count = len < 8u ? len : 8u;
+        memset(word, 0xff, sizeof(word));
+        memcpy(word, buf, count * sizeof(uint32_t));
+        status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD, address, (uint32_t)(uintptr_t)word);
+        address += sizeof(word);
+        buf += count;
+        len -= count;
     }
-    else if ((address < ADDR_FLASH_SECTOR_2) && (address >= ADDR_FLASH_SECTOR_1))
-    {
-        sector = ADDR_FLASH_SECTOR_2;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_3) && (address >= ADDR_FLASH_SECTOR_2))
-    {
-        sector = ADDR_FLASH_SECTOR_3;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_4) && (address >= ADDR_FLASH_SECTOR_3))
-    {
-        sector = ADDR_FLASH_SECTOR_4;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_5) && (address >= ADDR_FLASH_SECTOR_4))
-    {
-        sector = ADDR_FLASH_SECTOR_5;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_6) && (address >= ADDR_FLASH_SECTOR_5))
-    {
-        sector = ADDR_FLASH_SECTOR_6;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_7) && (address >= ADDR_FLASH_SECTOR_6))
-    {
-        sector = ADDR_FLASH_SECTOR_7;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_8) && (address >= ADDR_FLASH_SECTOR_7))
-    {
-        sector = ADDR_FLASH_SECTOR_8;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_9) && (address >= ADDR_FLASH_SECTOR_8))
-    {
-        sector = ADDR_FLASH_SECTOR_9;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_10) && (address >= ADDR_FLASH_SECTOR_9))
-    {
-        sector = ADDR_FLASH_SECTOR_10;
-    }
-    else if ((address < ADDR_FLASH_SECTOR_11) && (address >= ADDR_FLASH_SECTOR_10))
-    {
-        sector = ADDR_FLASH_SECTOR_11;
-    }
-    else /*(address < FLASH_END_ADDR) && (address >= ADDR_FLASH_SECTOR_23))*/
-    {
-        sector = FLASH_END_ADDR;
-    }
-    return sector;
+    mc02_flash_error = status == HAL_OK ? 0 : HAL_FLASH_GetError();
+    HAL_FLASH_Lock();
+    return status == HAL_OK ? 0 : -1;
+}
+
+int8_t flash_write_single_address(uint32_t address, uint32_t *buf, uint32_t len)
+{
+    uint32_t next = get_next_flash_address(address);
+    if (!next)
+        return -1;
+    return flash_write_muli_address(address, next - 1u, buf, len);
+}
+
+void flash_read(uint32_t address, uint32_t *buf, uint32_t len)
+{
+    mc02_flash_error = HAL_ERROR;
+    if (address < FLASH_BASE || address >= FLASH_END_ADDR || address % 4u ||
+        len > (FLASH_END_ADDR - address) / 4u)
+        return;
+    memcpy(buf, (const void *)(uintptr_t)address, len * sizeof(uint32_t));
+    mc02_flash_error = 0;
 }

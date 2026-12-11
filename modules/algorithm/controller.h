@@ -13,12 +13,9 @@
 #ifndef _CONTROLLER_H
 #define _CONTROLLER_H
 
-#include "main.h"
-#include "stdint.h"
-#include "memory.h"
-#include "stdlib.h"
-#include "bsp_dwt.h"
-#include "arm_math.h"
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
 #include <math.h>
 
 // PID 优化环节使能标志位,通过位与可以判断启用的优化环节;也可以改成位域的形式
@@ -118,7 +115,8 @@ typedef struct // config parameter
  * @param pid    PID实例指针
  * @param config PID初始化配置
  */
-void PIDInit(PIDInstance *pid, PID_Init_Config_s *config);
+void PIDInit(PIDInstance *pid, const PID_Init_Config_s *config);
+bool PIDConfigurationValid(const PID_Init_Config_s *config);
 
 /** 保留参数，清空动态状态并重设计时起点。由所属控制任务调用。 */
 void PIDReset(PIDInstance *pid);
@@ -132,5 +130,9 @@ void PIDReset(PIDInstance *pid);
  * @return float  PID计算输出
  */
 float PIDCalculate(PIDInstance *pid, float measure, float ref);
+/* Explicit seconds, suitable for PC models and fixed-period control. */
+float PIDCalculateWithDt(PIDInstance *pid, float measure, float ref, float dt_s);
+float PIDCascadeCalculateWithDt(PIDInstance *outer, PIDInstance *inner,
+                                float position, float velocity, float reference, float dt_s);
 
 #endif

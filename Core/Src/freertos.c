@@ -25,6 +25,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "bsp_dwt.h"
+#include "safety.h"
 
 /* USER CODE END Includes */
 
@@ -78,7 +80,7 @@ __weak void configureTimerForRunTimeStats(void)
 
 __weak unsigned long getRunTimeCounterValue(void)
 {
-return 0;
+return (unsigned long)DWT_GetTimeline_us();
 }
 /* USER CODE END 1 */
 
@@ -140,7 +142,8 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadCreate(osThread(defaultTask), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+  if (defaultTaskHandle == NULL)
+    SafetyLatchCritical(SAFETY_FAULT_TASK_CREATION);
   /* USER CODE END RTOS_THREADS */
 
 }
@@ -160,7 +163,7 @@ void StartDefaultTask(void const * argument)
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    osDelay(1000);
   }
   /* USER CODE END StartDefaultTask */
 }

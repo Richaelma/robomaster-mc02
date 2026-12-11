@@ -22,6 +22,9 @@ extern void BMI088_GYRO_NS_L(void);
 extern void BMI088_GYRO_NS_H(void);
 
 extern uint8_t BMI088_read_write_byte(uint8_t reg);
+void BMI088_BeginTransaction(void);
+extern volatile uint32_t BMI088_SPI_ErrorCount;
+extern volatile HAL_StatusTypeDef BMI088_SPI_LastStatus;
 
 extern SPI_HandleTypeDef *BMI088_SPI;
 

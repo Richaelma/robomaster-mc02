@@ -3,9 +3,15 @@
 #include "bsp_dwt.h"
 #include "bsp_log.h"
 #include <math.h>
+#include "motor_manager.h"
+#include "safety.h"
+#include "../../../config/motor_config.h"
 
 static uint8_t idx = 0; // register idx,是该文件的全局电机索引,在注册时使用
 /* DJI电机的实例,此处仅保存指针,内存的分配将通过电机实例初始化时通过malloc()进行 */
+static DJIMotorInstance motor_storage[DJI_MOTOR_CNT];
+static DJIMotorInstance feedback_storage[DJI_MOTOR_CNT];
+static uint8_t feedback_count;
 static DJIMotorInstance *dji_motor_instance[DJI_MOTOR_CNT] = {NULL}; // 会在control任务中遍历该指针数组进行pid计算
 
 
@@ -57,95 +63,23 @@ static uint8_t sender_enable_flag[9] = {0};
  * @brief 根据电调/拨码开关上的ID,根据说明书的默认id分配方式计算发送ID和接收ID,
  *        并对电机进行分组以便处理多电机控制命令
  */
-static void MotorSenderGrouping(DJIMotorInstance *motor, CAN_Init_Config_s *config)
+static bool MotorSenderGrouping(DJIMotorInstance *motor, CAN_Init_Config_s *config)
 {
-    uint8_t motor_id = config->tx_id - 1; // 下标从零开始,先减一方便赋值
-    uint8_t motor_send_num;
-    uint8_t motor_grouping;
-
-    uint8_t grouping_offset;
-    //通过CAN计算分组偏移量
-    if(config->can_handle == &hcan1)
-    {
-        grouping_offset=0;
-    }
-    else if(config->can_handle == &hcan2)
-    {
-        grouping_offset=3;
-    }
-    else
-    {
-        grouping_offset=6;
-    }
-
-    switch (motor->motor_type)
-    {
-    case M2006:
-    case M3508:
-        if (motor_id < 4) // 根据ID分组
-        {
-            motor_send_num = motor_id;
-            motor_grouping = grouping_offset + 1;
-            
-        }
-        else
-        {
-            motor_send_num = motor_id - 4;
-            motor_grouping = grouping_offset + 0;
-        }
-
-        // 计算接收id并设置分组发送id
-        config->rx_id = 0x200 + motor_id + 1;   // 把ID+1,进行分组设置
-        sender_enable_flag[motor_grouping] = 1; // 设置发送标志位,防止发送空帧
-        motor->message_num = motor_send_num;
-        motor->sender_group = motor_grouping;
-
-        // 检查是否发生id冲突
-        for (size_t i = 0; i < idx; ++i)
-        {
-            if (dji_motor_instance[i]->motor_can_instance->can_handle == config->can_handle && dji_motor_instance[i]->motor_can_instance->rx_id == config->rx_id)
-            {
-                LOGERROR("[dji_motor] ID crash. Check in debug mode, add dji_motor_instance to watch to get more information.");
-                uint16_t can_bus = config->can_handle == &hcan1 ? 1 : 2;
-                while (1) // 6020的id 1-4和2006/3508的id 5-8会发生冲突(若有注册,即1!5,2!6,3!7,4!8) (1!5!,LTC! (((不是)
-                    LOGERROR("[dji_motor] id [%d], can_bus [%d]", config->rx_id, can_bus);
-            }
-        }
-        break;
-
-    case GM6020:
-        if (motor_id < 4)
-        {
-            motor_send_num = motor_id;
-            motor_grouping = grouping_offset + 0;
-        }
-        else
-        {
-            motor_send_num = motor_id - 4;
-            motor_grouping = grouping_offset + 2;
-        }
-
-        config->rx_id = 0x204 + motor_id + 1;   // 把ID+1,进行分组设置
-        sender_enable_flag[motor_grouping] = 1; // 只要有电机注册到这个分组,置为1;在发送函数中会通过此标志判断是否有电机注册
-        motor->message_num = motor_send_num;
-        motor->sender_group = motor_grouping;
-
-        for (size_t i = 0; i < idx; ++i)
-        {
-            if (dji_motor_instance[i]->motor_can_instance->can_handle == config->can_handle && dji_motor_instance[i]->motor_can_instance->rx_id == config->rx_id)
-            {
-                LOGERROR("[dji_motor] ID crash. Check in debug mode, add dji_motor_instance to watch to get more information.");
-                uint16_t can_bus = config->can_handle == &hcan1 ? 1 : 2;
-                while (1) // 6020的id 1-4和2006/3508的id 5-8会发生冲突(若有注册,即1!5,2!6,3!7,4!8) (1!5!,LTC! (((不是)
-                    LOGERROR("[dji_motor] id [%d], can_bus [%d]", config->rx_id, can_bus);
-            }
-        }
-        break;
-
-    default: // other motors should not be registered here
-        while (1)
-            LOGERROR("[dji_motor]You must not register other motors using the API of DJI motor."); // 其他电机不应该在这里注册
-    }
+    if (config->tx_id < 1 || config->tx_id > 8 ||
+        (motor->motor_type != M3508 && motor->motor_type != M2006 && motor->motor_type != GM6020) ||
+        (motor->motor_type == GM6020 && config->tx_id > 7))
+        return false;
+    const uint8_t id = config->tx_id - 1;
+    const uint8_t bus_offset = config->can_handle == &hcan1 ? 0 :
+                               config->can_handle == &hcan2 ? 3 : 6;
+    config->rx_id = (motor->motor_type == GM6020 ? 0x204u : 0x200u) + config->tx_id;
+    motor->message_num = id % 4;
+    motor->sender_group = bus_offset + (motor->motor_type == GM6020 ? (id < 4 ? 0 : 2) : (id < 4 ? 1 : 0));
+    for (uint8_t i = 0; i < idx; ++i)
+        if (dji_motor_instance[i]->motor_can_instance->can_handle == config->can_handle &&
+            dji_motor_instance[i]->motor_can_instance->rx_id == config->rx_id)
+            return false;
+    return true;
 }
 
 /**
@@ -172,6 +106,8 @@ static void DecodeDJIMotor(CANInstance *_instance)
     // 解析数据并对电流和速度进行滤波,电机的反馈报文具体格式见电机说明手册
     measure->last_ecd = measure->ecd;
     measure->ecd = ((uint16_t)rxbuff[0]) << 8 | rxbuff[1];
+    if (!motor->feedback_seen)
+        measure->last_ecd = measure->ecd;
     measure->angle_single_round = ECD_ANGLE_COEF_DJI * (float)measure->ecd;
     measure->speed_aps = (1.0f - SPEED_SMOOTH_COEF) * measure->speed_aps +
                          RPM_2_ANGLE_PER_SEC * SPEED_SMOOTH_COEF * (float)((int16_t)(rxbuff[2] << 8 | rxbuff[3]));
@@ -201,13 +137,36 @@ static void DecodeDJIMotor(CANInstance *_instance)
         motor->last_feedback_ms = now;
         motor->feedback_seen = 1U;
     }
+    motor->last_feedback_ms = HAL_GetTick();
+    motor->feedback_seen = 1U;
+    if (motor->p630_feedback)
+    {
+        MotorFeedback feedback = {
+            .timestamp_ms = motor->last_feedback_ms,
+            .valid = MOTOR_VALID_VELOCITY | MOTOR_VALID_CURRENT | MOTOR_VALID_TEMPERATURE | MOTOR_VALID_FAULT,
+            .velocity_rad_s = measure->speed_aps * 0.01745329252f,
+            .current_a = measure->real_current * (20.0f / 16384.0f),
+            .current_kind = MOTOR_CURRENT_TORQUE,
+            .temperature_c = measure->temperature,
+            .fault_code = motor->esc_fault_code,
+        };
+#if MC02_P630_ENCODER_CONFIRMED
+        feedback.position_rad = measure->total_angle * 0.01745329252f;
+        feedback.valid |= MOTOR_VALID_POSITION;
+#endif
+        memcpy(feedback.raw, rxbuff, sizeof(feedback.raw));
+        const uint8_t bus = _instance->can_handle == &hcan1 ? 1 : _instance->can_handle == &hcan2 ? 2 : 3;
+        MotorManagerPublish(bus, _instance->rx_id, &feedback);
+    }
 }
 
 static void DJIMotorLostCallback(void *motor_ptr)
 {
     DJIMotorInstance *motor = (DJIMotorInstance *)motor_ptr;
-    uint16_t can_bus = motor->motor_can_instance->can_handle == &hcan1 ? 1 : 2;
-    LOGWARNING("[dji_motor] Motor lost, can bus [%d] , id [%d]", can_bus, motor->motor_can_instance->tx_id);
+    LOGWARNING("[dji_motor] Motor lost, can bus [%d] , id [%d]",
+               motor->motor_can_instance->can_handle == &hcan1 ? 1 : 2,
+               motor->motor_can_instance->tx_id);
+    (void)motor;
 }
 
 // 电机初始化,返回一个电机实例
@@ -215,9 +174,9 @@ static DJIMotorInstance *InitMotor(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms, uint8_t p630_feedback)
 {
-    DJIMotorInstance *instance = (DJIMotorInstance *)malloc(sizeof(DJIMotorInstance));
-    if (instance == NULL)
+    if (idx >= DJI_MOTOR_CNT)
         return NULL;
+    DJIMotorInstance *instance = &motor_storage[idx];
     memset(instance, 0, sizeof(DJIMotorInstance));
 
     // motor basic setting 电机基本设置
@@ -239,12 +198,16 @@ static DJIMotorInstance *InitMotor(
     // 后续增加电机前馈控制器(速度和电流)
 
     // 电机分组,因为至多4个电机可以共用一帧CAN控制报文
-    MotorSenderGrouping(instance, &config->can_init_config);
+    if (!MotorSenderGrouping(instance, &config->can_init_config))
+        return NULL;
 
     // 注册电机到CAN总线
     config->can_init_config.can_module_callback = DecodeDJIMotor; // set callback
     config->can_init_config.id = instance;                        // set id,eq to address(it is identity)
     instance->motor_can_instance = CANRegister(&config->can_init_config);
+    if (instance->motor_can_instance == NULL)
+        return NULL;
+    sender_enable_flag[instance->sender_group] = 1U;
 
     // 注册守护线程
     Daemon_Init_Config_s daemon_config = {
@@ -254,10 +217,7 @@ static DJIMotorInstance *InitMotor(
     };
     instance->daemon = DaemonRegister(&daemon_config);
 
-    if (feedback_timeout_ms != 0)
-        DJIMotorStop(instance);
-    else
-        DJIMotorEnable(instance);
+    DJIMotorStop(instance);
     dji_motor_instance[idx++] = instance;
     return instance;
 }
@@ -294,9 +254,9 @@ DJIMotorInstance *DJIMotorInitP630Wheel(
 
 DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t timeout_ms)
 {
-    DJIMotorInstance *motor = calloc(1, sizeof(*motor));
-    if (motor == NULL)
+    if (feedback_count >= DJI_MOTOR_CNT || timeout_ms == 0)
         return NULL;
+    DJIMotorInstance *motor = &feedback_storage[feedback_count];
 
     motor->motor_type = M3508;
     motor->feedback_timeout_ms = timeout_ms;
@@ -306,6 +266,9 @@ DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t ti
     config.id = motor;
     // 只登记反馈过滤器，不登记 DJIMotorControl 的电机和发送组。
     motor->motor_can_instance = CANRegister(&config);
+    if (motor->motor_can_instance == NULL)
+        return NULL;
+    ++feedback_count;
     return motor;
 }
 
@@ -317,8 +280,23 @@ uint8_t DJIMotorFeedbackOnline(const DJIMotorInstance *motor)
     return (uint32_t)(HAL_GetTick() - last_feedback_ms) < motor->feedback_timeout_ms;
 }
 
+static void ObserveBusFault(DJIMotorInstance *motor)
+{
+#ifdef FDCAN
+    const unsigned bus = motor->motor_can_instance->can_handle == &hcan1 ? 0 :
+                          motor->motor_can_instance->can_handle == &hcan2 ? 1 : 2;
+    const uint32_t epoch = mc02_can_diagnostics[bus].bus_off_events;
+    if (epoch != motor->bus_off_epoch || mc02_can_diagnostics[bus].bus_off)
+        motor->drive_fault = 1;
+    motor->bus_off_epoch = epoch;
+#else
+    (void)motor;
+#endif
+}
+
 uint8_t DJIMotorTakeDriveFault(DJIMotorInstance *motor)
 {
+    ObserveBusFault(motor);
     const uint8_t fault = motor->drive_fault;
     motor->drive_fault = 0;
     return fault;
@@ -364,7 +342,8 @@ void DJIMotorSetRef(DJIMotorInstance *motor, float ref)
 
 static uint8_t WheelIsInhibited(DJIMotorInstance *motor)
 {
-    if (motor->stop_flag == MOTOR_STOP)
+    ObserveBusFault(motor);
+    if (motor->stop_flag == MOTOR_STOP || !SafetySystemReady())
         return 1U;
     const uint32_t last_command_ms = motor->last_command_ms;
     if (!DJIMotorFeedbackOnline(motor) ||
@@ -536,4 +515,16 @@ void DJIMotorControl()
                 CANTransmit(&sender_assignment[i], 1);
         }
     }
+}
+
+void DJIMotorEmergencyStop(void)
+{
+    for (unsigned i = 0; i < idx; ++i)
+        DJIMotorStop(dji_motor_instance[i]);
+    for (unsigned i = 0; i < sizeof(sender_assignment) / sizeof(sender_assignment[0]); ++i)
+        if (sender_enable_flag[i])
+        {
+            memset(sender_assignment[i].tx_buff, 0, sizeof(sender_assignment[i].tx_buff));
+            CANTransmit(&sender_assignment[i], 0.0f);
+        }
 }

@@ -50,7 +50,6 @@ static const uint32_t DLC_LookUp_Table[9] = {
 
 
 /* can instance typedef, every module registered to CAN should have this variable */
-#pragma pack(1)
 typedef struct _
 {
 #ifdef FDCAN
@@ -70,7 +69,6 @@ typedef struct _
     void (*can_module_callback)(struct _ *); // callback needs an instance to tell among registered ones
     void *id;                                // 使用can外设的模块指针(即id指向的模块拥有此can实例,是父子关系)
 } CANInstance;
-#pragma pack()
 
 /* CAN实例初始化结构体,将此结构体指针传入注册函数 */
 typedef struct
@@ -93,6 +91,30 @@ typedef struct
  * @return CANInstance* can instance owned by module
  */
 CANInstance *CANRegister(CAN_Init_Config_s *config);
+
+/* One row per CAN1/2/3. Counters remain available in Ozone. */
+typedef struct
+{
+    uint32_t registration_errors;
+    uint32_t init_errors;
+    uint32_t tx_errors;
+    uint32_t rx_errors;
+    uint32_t rx_frames;
+    uint32_t rx_lost;
+    uint32_t invalid_frames;
+    uint32_t bus_off_events;
+    uint32_t recovery_attempts;
+    uint32_t last_hal_error;
+    uint32_t tx_error_count;
+    uint32_t rx_error_count;
+    uint8_t started;
+    uint8_t bus_off;
+} CANBusDiagnostics;
+
+extern volatile CANBusDiagnostics mc02_can_diagnostics[DEVICE_CAN_CNT];
+void CANServiceInit(void);
+/* Call every 10 ms. Recovery never clears the application motion fault latch. */
+void CANServiceTask(void);
 
 /**
  * @brief 修改CAN发送报文的数据帧长度;注意最大长度为8,在没有进行修改的时候,默认长度为8

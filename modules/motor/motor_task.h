@@ -20,6 +20,8 @@
  * 
  */
 void MotorControlTask(void);
+void MotorFeedbackInit(void);
+void MotorFeedbackTask(void);
 
 #endif // !MOTOR_TASK_H
 

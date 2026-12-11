@@ -30,8 +30,35 @@ typedef struct
 
 typedef struct
 {
+    uint32_t frames;
+    uint32_t timestamp_ms;
+    uint16_t position_raw;
+    uint16_t encoder_raw;
+    uint16_t offset_raw;
+} LKMGEncoder;
+
+typedef struct
+{
+    uint32_t frames;
+    uint32_t timestamp_ms;
+    int64_t angle_centideg; // Sign-extended 56-bit motor angle from 0x92.
+} LKMGMultiAngle;
+
+typedef struct
+{
+    uint32_t frames;
+    uint32_t timestamp_ms;
+    uint32_t angle_centideg; // 0x94, range depends on configured reduction ratio.
+} LKMGSingleAngle;
+
+typedef struct
+{
     LKMGStatus1 status1;
     LKMGStatus2 status2;
+    LKMGEncoder encoder;
+    LKMGMultiAngle multi_angle;
+    LKMGSingleAngle single_angle;
+    bool dual_encoder_valid; // Independent motor/output encoder mapping remains unverified.
     uint32_t ambiguous_frames;
     uint32_t ignored_frames;
 } LKMGFeedback;
@@ -42,6 +69,9 @@ typedef enum
     LK_MG_FEEDBACK_AMBIGUOUS,
     LK_MG_FEEDBACK_STATUS1,
     LK_MG_FEEDBACK_STATUS2,
+    LK_MG_FEEDBACK_ENCODER,
+    LK_MG_FEEDBACK_MULTI_ANGLE,
+    LK_MG_FEEDBACK_SINGLE_ANGLE,
 } LKMGFeedbackResult;
 
 // 传入已按设备 ID 过滤的经典 CAN 数据帧。接受样本时才更新时间戳。

@@ -17,6 +17,8 @@
 /* usart服务实例,所有注册了usart的模块信息会被保存在这里 */
 static uint8_t idx;
 static USARTInstance *usart_instance[DEVICE_USART_CNT] = {NULL};
+static USARTInstance instance_pool[DEVICE_USART_CNT];
+volatile uint32_t mc02_usart_registration_errors;
 
 /**
  * @brief 启动串口服务,会在每个实例注册之后自动启用接收,当前实现为DMA接收,后续可能添加IT和BLOCKING接收
@@ -29,7 +31,8 @@ static USARTInstance *usart_instance[DEVICE_USART_CNT] = {NULL};
 void USARTServiceInit(USARTInstance *_instance)
 {
     _instance->recv_size = 0;
-    HAL_UARTEx_ReceiveToIdle_DMA(_instance->usart_handle, _instance->recv_buff, _instance->recv_buff_size);
+    if (HAL_UARTEx_ReceiveToIdle_DMA(_instance->usart_handle, _instance->recv_buff, _instance->recv_buff_size) != HAL_OK)
+        ++_instance->rx_start_errors;
     // 关闭dma half transfer中断防止两次进入HAL_UARTEx_RxEventCallback()
     // 这是HAL库的一个设计失误,发生DMA传输完成/半完成以及串口IDLE中断都会触发HAL_UARTEx_RxEventCallback()
     // 我们只希望处理第一种和第三种情况,因此直接关闭DMA半传输中断
@@ -38,18 +41,19 @@ void USARTServiceInit(USARTInstance *_instance)
 
 USARTInstance *USARTRegister(USART_Init_Config_s *init_config)
 {
-    if (idx >= DEVICE_USART_CNT) // 超过最大实例数
-        while (1)
-            LOGERROR("[bsp_usart] USART exceed max instance count!");
-
-    for (uint8_t i = 0; i < idx; i++) // 检查是否已经注册过
+    if (idx >= DEVICE_USART_CNT || init_config->recv_buff_size == 0 ||
+        init_config->recv_buff_size > USART_RXBUFF_LIMIT || !init_config->usart_handle->hdmarx)
+    {
+        ++mc02_usart_registration_errors;
+        return NULL;
+    }
+    for (uint8_t i = 0; i < idx; ++i)
         if (usart_instance[i]->usart_handle == init_config->usart_handle)
-            while (1)
-                LOGERROR("[bsp_usart] USART instance already registered!");
-
-    USARTInstance *instance = (USARTInstance *)malloc(sizeof(USARTInstance));
-    memset(instance, 0, sizeof(USARTInstance));
-
+        {
+            ++mc02_usart_registration_errors;
+            return NULL;
+        }
+    USARTInstance *instance = &instance_pool[idx];
     instance->usart_handle = init_config->usart_handle;
     instance->recv_buff_size = init_config->recv_buff_size;
     instance->module_callback = init_config->module_callback;
@@ -62,22 +66,24 @@ USARTInstance *USARTRegister(USART_Init_Config_s *init_config)
 /* @todo 当前仅进行了形式上的封装,后续要进一步考虑是否将module的行为与bsp完全分离 */
 void USARTSend(USARTInstance *_instance, uint8_t *send_buf, uint16_t send_size, USART_TRANSFER_MODE mode)
 {
+    HAL_StatusTypeDef status;
     switch (mode)
     {
     case USART_TRANSFER_BLOCKING:
-        HAL_UART_Transmit(_instance->usart_handle, send_buf, send_size, 100);
+        status = HAL_UART_Transmit(_instance->usart_handle, send_buf, send_size, 100);
         break;
     case USART_TRANSFER_IT:
-        HAL_UART_Transmit_IT(_instance->usart_handle, send_buf, send_size);
+        status = HAL_UART_Transmit_IT(_instance->usart_handle, send_buf, send_size);
         break;
     case USART_TRANSFER_DMA:
-        HAL_UART_Transmit_DMA(_instance->usart_handle, send_buf, send_size);
+        status = HAL_UART_Transmit_DMA(_instance->usart_handle, send_buf, send_size);
         break;
     default:
-        while (1)
-            ; // illegal mode! check your code context! 检查定义instance的代码上下文,可能出现指针越界
+        status = HAL_ERROR;
         break;
     }
+    if (status != HAL_OK)
+        ++_instance->tx_errors;
 }
 
 USART_RS485_TX_RESULT USARTTryRS485Send(USARTInstance *instance, const uint8_t *send_buf, uint16_t send_size)
@@ -131,8 +137,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
                 usart_instance[i]->module_callback();
                 memset(usart_instance[i]->recv_buff, 0, usart_instance[i]->recv_size);
             }
-            HAL_UARTEx_ReceiveToIdle_DMA(usart_instance[i]->usart_handle, usart_instance[i]->recv_buff, usart_instance[i]->recv_buff_size);
-            __HAL_DMA_DISABLE_IT(usart_instance[i]->usart_handle->hdmarx, DMA_IT_HT);
+            USARTServiceInit(usart_instance[i]);
             return; // break the loop
         }
     }
@@ -154,9 +159,21 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
             USARTInstance *instance = usart_instance[i];
             instance->last_error = huart->ErrorCode;
             ++instance->error_count;
+            HAL_UART_AbortReceive(huart);
             USARTServiceInit(instance);
             LOGWARNING("[bsp_usart] USART error callback triggered, instance idx [%d]", i);
             return;
         }
     }
+}
+
+uint32_t USARTReadErrorCount(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    uint32_t count = mc02_usart_registration_errors;
+    for (unsigned i = 0; i < idx; ++i)
+        count += usart_instance[i]->error_count + usart_instance[i]->rx_start_errors + usart_instance[i]->tx_errors;
+    __set_PRIMASK(mask);
+    return count;
 }

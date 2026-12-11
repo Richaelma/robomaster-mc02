@@ -29,6 +29,8 @@ typedef struct
 
 volatile OperatorDebug_s mc02_operator_debug;
 
+bool RobotCMDOnline(void) { return mc02_operator_debug.online != 0; }
+
 #if !MC02_OPERATOR_USE_VTM
 enum
 {

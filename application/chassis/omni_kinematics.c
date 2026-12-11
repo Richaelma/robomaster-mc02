@@ -58,6 +58,40 @@ bool OmniKinematicsInit(OmniKinematics *model, const OmniGeometry *geometry)
 
     model->motor_deg_per_mm = motor_deg_per_mm;
     model->max_motor_deg_s = geometry->max_motor_rpm * RPM_2_ANGLE_PER_SEC;
+    // Least-squares forward kinematics. Normalize the yaw column to avoid mixing mm and unit vectors.
+    float projection[OMNI_WHEEL_COUNT][3];
+    float normal[3][3] = {0};
+    for (size_t wheel = 0; wheel < OMNI_WHEEL_COUNT; ++wheel)
+    {
+        projection[wheel][0] = p[wheel].forward;
+        projection[wheel][1] = p[wheel].left;
+        projection[wheel][2] = p[wheel].yaw_arm_mm / extent_mm;
+        for (size_t row = 0; row < 3; ++row)
+            for (size_t col = 0; col < 3; ++col)
+                normal[row][col] += projection[wheel][row] * projection[wheel][col];
+    }
+    const float determinant = normal[0][0] * (normal[1][1] * normal[2][2] - normal[1][2] * normal[2][1])
+        - normal[0][1] * (normal[1][0] * normal[2][2] - normal[1][2] * normal[2][0])
+        + normal[0][2] * (normal[1][0] * normal[2][1] - normal[1][1] * normal[2][0]);
+    if (!isfinite(determinant) || determinant <= 1.0e-6f)
+    {
+        model->max_motor_deg_s = 0;
+        return false;
+    }
+    for (size_t row = 0; row < 3; ++row)
+        for (size_t wheel = 0; wheel < OMNI_WHEEL_COUNT; ++wheel)
+        {
+            float coefficient = 0;
+            for (size_t col = 0; col < 3; ++col)
+            {
+                const size_t a = (col + 1) % 3, b = (col + 2) % 3;
+                const size_t c = (row + 1) % 3, d = (row + 2) % 3;
+                const float cofactor = normal[a][c] * normal[b][d] - normal[a][d] * normal[b][c];
+                coefficient += cofactor / determinant * projection[wheel][col];
+            }
+            model->forward_projection[row][wheel] = coefficient / motor_deg_per_mm /
+                                                   (row == 2 ? extent_mm : 1.0f);
+        }
     return true;
 }
 
@@ -84,5 +118,22 @@ bool OmniMotorTargets(
         scale = model->max_motor_deg_s / peak;
     for (size_t i = 0; i < OMNI_WHEEL_COUNT; ++i)
         targets[i] = speeds[i] * scale;
+    return true;
+}
+
+bool OmniBodyVelocity(const OmniKinematics *model, const float motor_deg_s[OMNI_WHEEL_COUNT],
+                      float *vx, float *vy, float *wz)
+{
+    if (model->max_motor_deg_s <= 0)
+        return false;
+    float result[3] = {0};
+    for (size_t row = 0; row < 3; ++row)
+        for (size_t wheel = 0; wheel < OMNI_WHEEL_COUNT; ++wheel)
+            result[row] += model->forward_projection[row][wheel] * motor_deg_s[wheel];
+    if (!isfinite(result[0]) || !isfinite(result[1]) || !isfinite(result[2]))
+        return false;
+    *vx = result[0];
+    *vy = result[1];
+    *wz = result[2];
     return true;
 }

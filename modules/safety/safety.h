@@ -1,0 +1,30 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum
+{
+    SAFETY_FAULT_REGISTRATION = 1u << 0,
+    SAFETY_FAULT_TASK_CREATION = 1u << 1,
+    SAFETY_FAULT_ALLOCATION = 1u << 2,
+    SAFETY_FAULT_STACK = 1u << 3,
+    SAFETY_FAULT_ASSERT = 1u << 4,
+    SAFETY_FAULT_WATCHDOG = 1u << 5,
+};
+
+typedef struct
+{
+    uint32_t critical_faults;
+    uint8_t wheel_online_mask;
+    bool wheel_fault_latched;
+    bool chassis_enabled;
+} SafetyStatus;
+
+extern volatile SafetyStatus mc02_safety;
+
+// 系统级严重故障只能通过复位解除，四轮故障通过在线人工停止且回中解除。
+void SafetyLatchCritical(uint32_t faults);
+bool SafetySystemReady(void);
+bool SafetyUpdateChassis(uint8_t online_mask, bool drive_fault, bool clear_requested,
+                         bool drive_requested);

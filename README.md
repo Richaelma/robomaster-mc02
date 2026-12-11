@@ -2,13 +2,17 @@
 
 ## 当前项目从这里开始
 
-当前分支是 MC02 单板工程。整车任务入口在 `application/robot.c`，实车参数集中在 `application/robot_def.h`。
+GHOST-MANTA V1.0 基于单 MC02 / STM32H723 与跃鹿框架。首先打开 `config/motor_config.h` 填写实物参数，默认固件保持禁止执行器输出。整车入口为 `application/robot.c`，任务定义为 `application/robot_task.c`。
 
-硬件配置为 CAN1 四轮 P19 M3508 / P630、CAN2 两只无减速箱 M3508 / P630 加 MG4005E-i10 V3 CAN、CAN3 两只 J4310-2EC。人工输入默认 USART10 的官方 VTM 帧格式，NUC 走 USB CDC。云台、发射与旧裁判 UI 源码保留为停用参考，当前控制范围为人工底盘。
+CAN1 为四轮 P630，CAN2 为两只 P630 与 MG4005E-i10 被动反馈，CAN3 为 J4310-2EC 被动反馈。人工来源在 VTM/DBUS 中构建选择，NUC 使用 USB CDC SeaSky 姿态与版本诊断帧。Gimbal/Shoot 已接入隔离状态骨架。
 
-- [当前架构](.Doc/SYSTEM_ARCHITECTURE.md) 包含默认固件、可观测状态、电脑回归和独立镜像的实际范围。
-- [底盘联调步骤](.Doc/DEVELOPMENT_ROADMAP.md) 包含参数确认、方向检查和停车验收。
-- [VS Code 与 Ozone](.Doc/VSCode%2BOzone使用方法.md) 包含 DAPLink 附加和 ELF 配置。
+- [配置与开发入口](.Doc/DEVELOPMENT_GUIDE.md)
+- [实物标定清单](.Doc/CALIBRATION_CHECKLIST.md)
+- [系统架构与模块索引](.Doc/SYSTEM_ARCHITECTURE.md)
+- [编译、测试与资源报告](.Doc/TEST_REPORT.md)
+- [固定版本参考及许可证](.Doc/UPSTREAM_REFERENCES.md)
+
+运行 `make`、`make diagnostic`、`make chassis-feedback`、`make synthetic`、`make reference-check` 和 `python tests/run_offline_tests.py`。Windows 可用 `mingw32-make`，ARM 工具链通过 PATH 或 GCC_PATH 指定。
 
 ## 上游 MC02 移植说明（历史）
 

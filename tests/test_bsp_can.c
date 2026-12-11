@@ -1,0 +1,89 @@
+#include <assert.h>
+#include <stdio.h>
+#include "bsp_can.h"
+
+FDCAN_HandleTypeDef hfdcan1 = {.Init.StdFiltersNbr = 2};
+FDCAN_HandleTypeDef hfdcan2 = {.Init.StdFiltersNbr = 14};
+FDCAN_HandleTypeDef hfdcan3 = {.Init.StdFiltersNbr = 14};
+static unsigned fifo_count, received, filters, starts, stops, aborts;
+static uint8_t filter_fails, bus_off, start_fails;
+static uint32_t dlc = FDCAN_DLC_BYTES_8;
+
+float DWT_GetTimeline_ms(void) { return 0; }
+int HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *can, const FDCAN_FilterTypeDef *filter)
+{
+    assert(filter->FilterIndex < can->Init.StdFiltersNbr);
+    ++filters;
+    return filter_fails ? HAL_ERROR : HAL_OK;
+}
+int HAL_FDCAN_ConfigRxFifoOverwrite(FDCAN_HandleTypeDef *can, uint32_t fifo, uint32_t mode)
+{ (void)can; (void)fifo; (void)mode; return HAL_OK; }
+int HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *can, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{ (void)can; (void)a; (void)b; (void)c; (void)d; return HAL_OK; }
+int HAL_FDCAN_Start(FDCAN_HandleTypeDef *can) { (void)can; ++starts; if (start_fails) { start_fails = 0; return HAL_ERROR; } bus_off = 0; return HAL_OK; }
+int HAL_FDCAN_Stop(FDCAN_HandleTypeDef *can) { (void)can; ++stops; return HAL_OK; }
+int HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *can, uint32_t interrupts, uint32_t buffer)
+{ (void)can; (void)interrupts; (void)buffer; return HAL_OK; }
+uint32_t HAL_FDCAN_GetTxFifoFreeLevel(FDCAN_HandleTypeDef *can) { (void)can; return 0; }
+int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *can, FDCAN_TxHeaderTypeDef *header, uint8_t *data)
+{ (void)can; (void)header; (void)data; return HAL_ERROR; }
+uint32_t HAL_FDCAN_GetRxFifoFillLevel(FDCAN_HandleTypeDef *can, uint32_t fifo)
+{ (void)can; (void)fifo; return fifo_count; }
+int HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *can, uint32_t fifo, FDCAN_RxHeaderTypeDef *header, uint8_t *data)
+{
+    (void)can; (void)fifo;
+    *header = (FDCAN_RxHeaderTypeDef){.Identifier = 0x201, .IdType = FDCAN_STANDARD_ID,
+                                   .RxFrameType = FDCAN_DATA_FRAME, .DataLength = dlc};
+    memset(data, 0x5a, 64);
+    --fifo_count;
+    return HAL_OK;
+}
+int HAL_FDCAN_GetErrorCounters(FDCAN_HandleTypeDef *can, FDCAN_ErrorCountersTypeDef *counters)
+{ (void)can; *counters = (FDCAN_ErrorCountersTypeDef){.TxErrorCnt = 3, .RxErrorCnt = 5}; return HAL_OK; }
+static void Receive(CANInstance *instance)
+{
+    assert(instance->rx_len == 8 && instance->rx_buff[7] == 0x5a);
+    ++received;
+}
+int main(void)
+{
+    CAN_Init_Config_s config = {.can_handle = &hfdcan1, .tx_id = 1, .rx_id = 0x201,
+                                .can_module_callback = Receive};
+    CANInstance *first = CANRegister(&config);
+    assert(first && starts == 3 && filters == 1);
+    assert(!CANRegister(&config));
+    config.rx_id++;
+    filter_fails = 1;
+    assert(!CANRegister(&config));
+    filter_fails = 0;
+    assert(CANRegister(&config));
+    config.rx_id++;
+    assert(!CANRegister(&config)); // Exactly two hardware filters, no off-by-one allocation.
+    fifo_count = 3;
+    HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    assert(received == 3 && fifo_count == 0);
+    dlc = 15u << 16;
+    fifo_count = 1;
+    HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_RX_FIFO0_MESSAGE_LOST);
+    assert(received == 3 && mc02_can_diagnostics[0].invalid_frames == 1 &&
+           mc02_can_diagnostics[0].rx_lost == 1);
+    assert(!CANTransmit(first, 0));
+    bus_off = 1;
+    HAL_FDCAN_ErrorStatusCallback(&hfdcan1, FDCAN_IT_BUS_OFF);
+    assert(mc02_can_diagnostics[0].bus_off);
+    assert(!CANTransmit(first, 0));
+    start_fails = 1;
+    CANServiceTask(); // Stop succeeds, first restart fails.
+    CANServiceTask(); // Retry the restart without stopping an already stopped HAL.
+    CANServiceTask(); // Observe the recovered hardware state.
+    assert(starts == 5 && stops == 1 && aborts == 1 && !mc02_can_diagnostics[0].bus_off);
+    assert(mc02_can_diagnostics[0].bus_off_events == 1 && mc02_can_diagnostics[0].tx_error_count == 3);
+    puts("CAN registration, FIFO draining, invalid DLC, bus-off recovery passed");
+    return 0;
+}
+
+int HAL_FDCAN_GetProtocolStatus(FDCAN_HandleTypeDef *can, FDCAN_ProtocolStatusTypeDef *status)
+{ (void)can; status->BusOff = bus_off; return HAL_OK; }
+
+int HAL_FDCAN_AbortTxRequest(FDCAN_HandleTypeDef *can, uint32_t buffers)
+{ (void)can; assert(buffers == 0xffffffffu); ++aborts; return HAL_OK; }

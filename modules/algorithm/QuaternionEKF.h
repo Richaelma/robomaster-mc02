@@ -26,6 +26,8 @@
 typedef struct
 {
     uint8_t Initialized;
+    uint8_t Valid;
+    uint32_t RejectedUpdates;
     KalmanFilter_t IMU_QuaternionEKF;
     uint8_t ConvergeFlag;
     uint8_t StableFlag;

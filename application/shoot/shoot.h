@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-// 跃鹿 M3508 / M2006 历史接口。当前 MC02 不构建、不初始化此应用。
+// 发射模块禁用骨架。当前只提供隔离和设备监听状态。
 typedef enum { SHOOT_OFF = 0, SHOOT_ON } shoot_mode_e;
 typedef enum { FRICTION_OFF = 0, FRICTION_ON } friction_mode_e;
 typedef enum { LID_OPEN = 0, LID_CLOSE } lid_mode_e;
@@ -40,11 +40,13 @@ typedef struct
 
 typedef struct
 {
-    // 原应用未定义反馈字段。
+    uint8_t isolated;
+    uint8_t motors_online_mask;
 } Shoot_Upload_Data_s;
 #pragma pack(pop)
 
 void ShootInit(void);
 void ShootTask(void);
+const Shoot_Upload_Data_s *ShootReadFeedback(void);
 
 #endif // SHOOT_H

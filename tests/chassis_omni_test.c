@@ -46,6 +46,12 @@ int main(void)
     layout.wheels[2] = (OmniWheelPose){-200, 120, 180};
     layout.wheels[3] = (OmniWheelPose){-110, -70, -90};
     assert(OmniKinematicsInit(&model, &layout));
+    float vx, vy, wz;
+    assert(OmniMotorTargets(&model, 30, 70, 0.5f, targets));
+    assert(OmniBodyVelocity(&model, targets, &vx, &vy, &wz));
+    assert(fabsf(vx - 30) < 1.0e-3f && fabsf(vy - 70) < 1.0e-3f && fabsf(wz - 0.5f) < 1.0e-5f);
+    targets[0] = NAN;
+    assert(!OmniBodyVelocity(&model, targets, &vx, &vy, &wz));
     ExpectTargets(&model, 30, 70, 0.5f, (float[]){
         120 * motor_deg_per_mm, 70 * motor_deg_per_mm, 30 * motor_deg_per_mm, -15 * motor_deg_per_mm
     });

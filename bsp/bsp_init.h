@@ -1,7 +1,6 @@
 #ifndef BSP_INIT_h
 #define BSP_INIT_h
 
-#include "bsp_init.h"
 #include "bsp_log.h"
 #include "bsp_dwt.h"
 //#include "bsp_usb.h"

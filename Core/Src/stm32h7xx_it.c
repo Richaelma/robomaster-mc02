@@ -85,6 +85,8 @@ extern UART_HandleTypeDef huart10;
 extern TIM_HandleTypeDef htim23;
 
 /* USER CODE BEGIN EV */
+extern UART_HandleTypeDef huart8;
+extern UART_HandleTypeDef huart9;
 
 /* USER CODE END EV */
 
@@ -621,5 +623,15 @@ void TIM23_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
+void UART8_IRQHandler(void)
+{
+    HAL_UART_IRQHandler(&huart8);
+}
+
+void UART9_IRQHandler(void)
+{
+    HAL_UART_IRQHandler(&huart9);
+}
+
 
 /* USER CODE END 1 */

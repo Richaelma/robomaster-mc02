@@ -1,5 +1,6 @@
 #ifndef CHASSIS_H
 #define CHASSIS_H
+#include <stdbool.h>
 
 /**
  * @brief 底盘应用初始化,请在开启rtos之前调用(目前会被RobotInit()调用)
@@ -12,5 +13,6 @@ void ChassisInit(void);
  * 
  */
 void ChassisTask(void);
+bool ChassisConfigurationValid(void);
 
 #endif // CHASSIS_H

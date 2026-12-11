@@ -570,6 +570,8 @@ void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
     __HAL_LINKDMA(uartHandle,hdmarx,hdma_uart8_rx);
 
   /* USER CODE BEGIN UART8_MspInit 1 */
+  HAL_NVIC_SetPriority(UART8_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(UART8_IRQn);
 
   /* USER CODE END UART8_MspInit 1 */
   }
@@ -641,6 +643,8 @@ void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
     __HAL_LINKDMA(uartHandle,hdmatx,hdma_uart9_tx);
 
   /* USER CODE BEGIN UART9_MspInit 1 */
+  HAL_NVIC_SetPriority(UART9_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(UART9_IRQn);
 
   /* USER CODE END UART9_MspInit 1 */
   }
@@ -1025,6 +1029,7 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
     HAL_DMA_DeInit(uartHandle->hdmatx);
     HAL_DMA_DeInit(uartHandle->hdmarx);
   /* USER CODE BEGIN UART8_MspDeInit 1 */
+  HAL_NVIC_DisableIRQ(UART8_IRQn);
 
   /* USER CODE END UART8_MspDeInit 1 */
   }
@@ -1046,6 +1051,7 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
     HAL_DMA_DeInit(uartHandle->hdmarx);
     HAL_DMA_DeInit(uartHandle->hdmatx);
   /* USER CODE BEGIN UART9_MspDeInit 1 */
+  HAL_NVIC_DisableIRQ(UART9_IRQn);
 
   /* USER CODE END UART9_MspDeInit 1 */
   }
@@ -1154,6 +1160,7 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 /* USER CODE BEGIN 1 */
 int fputc(int ch, FILE *f)
 {
+    (void)f;
 	HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, 100);	// 发送单字节数据
 	return (ch);
 }

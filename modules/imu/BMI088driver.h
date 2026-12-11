@@ -31,34 +31,6 @@
 #define BMI088_GYRO_250_SEN 0.00013315805450396191230191732547673f
 #define BMI088_GYRO_125_SEN 0.000066579027251980956150958662738366f
 
-// ���ֶ��޸�
-#if INFANTRY_ID == 0
-#define GxOFFSET 0.00247530174f
-#define GyOFFSET 0.000393082853f
-#define GzOFFSET 0.000393082853f
-#define gNORM 9.69293118f
-#elif INFANTRY_ID == 1
-#define GxOFFSET 0.0007222f
-#define GyOFFSET -0.001786f
-#define GzOFFSET 0.0004346f
-#define gNORM 9.876785f
-#elif INFANTRY_ID == 2
-#define GxOFFSET 0.0007222f
-#define GyOFFSET -0.001786f
-#define GzOFFSET 0.0004346f
-#define gNORM 9.876785f
-#elif INFANTRY_ID == 3
-#define GxOFFSET 0.00270364084f
-#define GyOFFSET -0.000532632112f
-#define GzOFFSET 0.00478090625f
-#define gNORM 9.73574924f
-#elif INFANTRY_ID == 4
-#define GxOFFSET 0.0007222f
-#define GyOFFSET -0.001786f
-#define GzOFFSET 0.0004346f
-#define gNORM 9.876785f
-#endif
-
 /* IMU数据结构体 */
 typedef struct
 {
@@ -73,6 +45,10 @@ typedef struct
     float GyroOffset[3];
 
     float gNorm;
+    uint32_t sample_time_ms;
+    uint32_t sample_count;
+    uint8_t sample_valid;
+    uint8_t bias_valid;
 } IMU_Data_t;
 
 /* BMI088错误码枚举 */
@@ -95,6 +71,8 @@ enum
 
     BMI088_SELF_TEST_ACCEL_ERROR = 0x80,
     BMI088_SELF_TEST_GYRO_ERROR = 0x40,
+    BMI088_SPI_ERROR = 0xFE,
+    BMI088_CALIBRATION_ERROR = 0xFD,
     BMI088_NO_SENSOR = 0xFF,
 };
 
@@ -128,6 +106,8 @@ extern uint8_t bmi088_gyro_init(void);
  * 
  * @param bmi088 传入BMI088实例(结构体)
  */
-extern void BMI088_Read(IMU_Data_t *bmi088);
+extern uint8_t BMI088_Read(IMU_Data_t *bmi088);
+/* Run explicitly with the robot stationary. Never runs during normal INS startup. */
+uint8_t BMI088CalibrateGyro(uint16_t samples);
 
 #endif

@@ -1,14 +1,5 @@
-# gimbal
+# Gimbal 禁用骨架
 
-此目录保留跃鹿 GM6020 双轴云台实现，供阅读旧消息结构和任务组织。默认固件不编译、不调用这些入口。本车 J4310-2EC 的独立反馈验证见 `bench/j4310`。
+`GimbalInit`、`GimbalTask` 已由整车入口调用，`GimbalReadFeedback` 提供隔离标志和CAN3两轴反馈在线掩码。该模块不发送控制或配置命令。实际姿态通过 `INSReadSnapshot` 获取，并检查坐标和标定状态。
 
-
-## 工作流程
-
-初始化pitch和yaw电机以及一个imu。订阅gimbal_cmd消息（来自robot_cmd）并发布gimbal_feed话题。
-
-1. 从消息中心获取gimbal_cmd话题的消息
-2. 根据消息中的控制模式进行模式切换，如果急停则关闭所有电机
-3. 由设定的模式，进行电机反馈数据来源的切换，修改反馈数据指针，设置前馈控制数据指针等。
-4. 设置反馈数据，包括yaw电机的绝对角度和imu数据
-5. 推送反馈数据到gimbal_feed话题下
+后续云台行为从 `gimbal.c` 开发，设备身份和量程在 `config/motor_config.h`。原GM6020示例可从Git基线查看。

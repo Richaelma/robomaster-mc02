@@ -34,6 +34,7 @@
 /* USER CODE BEGIN Includes */
 #include "robot.h"
 #include "bsp_log.h"
+#include "bsp_adc.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -54,12 +55,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-#define W25Qxx_NumByteToTest   	32*1024					// 测试数据的长度，32K
-
-int32_t OSPI_Status ; 		 //检测标志位
-
-uint8_t  W25Qxx_WriteBuffer[W25Qxx_NumByteToTest];		//	写数据数组
-uint8_t  W25Qxx_ReadBuffer[W25Qxx_NumByteToTest];		//	读数据数组
+volatile uint32_t mc02_hal_fatal_error;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -124,6 +120,7 @@ int main(void)
   MX_UART9_Init();
   MX_I2C2_Init();
   /* USER CODE BEGIN 2 */
+  BSPADCStart();
   RobotInit(); // 唯一的初始化函数
   LOGINFO("[main] SystemInit() and RobotInit() done");
   /* USER CODE END 2 */
@@ -245,9 +242,14 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  mc02_hal_fatal_error = 1;
+  /* GPIO clocks are enabled before peripheral initialization can fail. */
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  HAL_GPIO_WritePin(GPIOC, POWER_24V_1_Pin | POWER_24V_2_Pin, GPIO_PIN_RESET);
+  if (CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk)
+    __BKPT(0);
   while (1)
-  {
-  }
+    __WFI();
   /* USER CODE END Error_Handler_Debug */
 }
 

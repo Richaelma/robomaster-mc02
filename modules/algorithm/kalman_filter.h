@@ -28,6 +28,7 @@
 #include "math.h"
 #include "stdint.h"
 #include "stdlib.h"
+#include <string.h>
 
 #ifndef user_malloc
 #ifdef _CMSIS_OS_H
@@ -84,6 +85,9 @@ typedef struct kf_t
     mat S, temp_matrix, temp_matrix1, temp_vector, temp_vector1;
 
     int8_t MatStatus;
+    uint8_t Initialized;
+    void *Storage;
+    size_t StorageBytes;
 
     // 用户定义函数,可以替换或扩展基准KF的功能
     void (*User_Func0_f)(struct kf_t *kf);
@@ -110,6 +114,7 @@ typedef struct kf_t
 
 extern uint16_t sizeof_float, sizeof_double;
 
+/* Zero-initialize kf before its first call. Same-capacity resets reuse Storage. */
 void Kalman_Filter_Init(KalmanFilter_t *kf, uint8_t xhatSize, uint8_t uSize, uint8_t zSize);
 void Kalman_Filter_Measure(KalmanFilter_t *kf);
 void Kalman_Filter_xhatMinusUpdate(KalmanFilter_t *kf);

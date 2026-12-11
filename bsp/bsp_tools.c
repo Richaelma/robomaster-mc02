@@ -36,9 +36,8 @@ __attribute__((noreturn)) static void CallbackTaskBase(void const *cbk)
 
 uint32_t CreateCallbackTask(char *name, void *cbk, void *ins, osPriority priority)
 {
-    if (sig_idx >= MX_SIG_LIST_SIZE)
-        while (1)
-            LOGERROR("[rtos:cbk_register] CreateCallbackTask: sig_idx >= MX_SIG_LIST_SIZE");
+    if (sig_idx >= MX_SIG_LIST_SIZE - 1u)
+        return 0;
 
     cbkinfo_list[sig_idx].callback = cbk;
     cbkinfo_list[sig_idx].sig = tmp_sig << sig_idx;
@@ -52,5 +51,7 @@ uint32_t CreateCallbackTask(char *name, void *cbk, void *ins, osPriority priorit
     threadDef.stacksize = 128;
     cbkid_list[sig_idx] = osThreadCreate(&threadDef, (void *)&cbkinfo_list[sig_idx]);
 
+    if (!cbkid_list[sig_idx])
+        return 0;
     return cbkinfo_list[sig_idx++].sig; // 返回信号量,同时增加索引
 }

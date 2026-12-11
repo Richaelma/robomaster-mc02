@@ -1,43 +1,38 @@
-# 当前 MC02 工程
+# GHOST-MANTA 整车底层平台 V1.0
 
-当前固件面向单块 MC02。从 `Core/Src/main.c` 进入，`RobotInit()` 初始化应用和任务，随后由 FreeRTOS 调度。`h723ozone.jdebug` 在电脑上加载 ELF 符号，默认通过 OpenOCD 和 DAPLink 附加，J-Link 可在 Ozone 中选 USB 连接。
+开发基线为 `review/hardware-adaptation` 的 `4e6ee39`，该提交领先 `main` 的 `7e3005b`。继续使用跃鹿的 BSP、设备实例、Message Center、Daemon、PID 和 Quaternion EKF。仓库新增内容围绕当前单 MC02 整车集成，公共接口保留已有宏名和主要调用方式。
 
-`application/gimbal`、`application/shoot` 和裁判 UI 保留跃鹿参考实现，其旧硬件配置在源码中标注，默认不参与固件链接。`reference-check` 可独立编译这些源码。实际两只 J4310-2EC 位于 CAN3，两只无减速箱 M3508 / P630 与 CAN 版 MG4005E 位于 CAN2。
+## 启动与运行
 
-## 底盘只看这条链路
+`main` 初始化 CubeMX 外设并启动 ADC 原始采样，`RobotInit` 完成 BSP、人工输入、裁判、底盘、被动设备和任务注册。注册异常记录系统故障后返回，保留调试状态。RTOS 启动后 INS、Motor、Robot、Safety、Telemetry 五个任务运行，默认任务完成 USB 枚举初始化。
 
-```text
-手操 → RobotCMDTask → chassis_cmd → ChassisTask → 四个轮速目标 → 电机任务 → CAN1 / P630
-CAN1 / P630 → DJIMotor 的转速和故障记录 → ChassisTask → chassis_feed → RobotCMDTask
-```
+| 层级 | 本工程位置 | 入口与边界 |
+| --- | --- | --- |
+| Application | `application/{chassis,gimbal,shoot,cmd}`、`robot.c` | RobotCMD 只读取构建选择的人工输入。Chassis 接收车体速度。Gimbal/Shoot 提供隔离状态骨架。 |
+| Services | `modules/{safety,diagnostics,daemon,message_center}` | 四轮联锁、系统严重故障、定时诊断、设备超时及应用消息。 |
+| Algorithms | `modules/algorithm`、`application/chassis/omni_kinematics.*` | PID、串级、滤波、斜坡、编码器、四元数、EKF、全向轮正逆解算。 |
+| Devices | `modules/{motor,imu,remote,referee,master_machine}` | 各协议自行解析，统一反馈带时间戳和字段有效位。 |
+| BSP | `bsp` | CAN、UART/RS485、SPI、I2C、GPIO、PWM、ADC、Flash、DWT、RTT。 |
+| HAL/RTOS | `Core`、`Drivers`、`Middlewares`、`USB_DEVICE` | 保留 H723 HAL、CMSIS、FreeRTOS 及 CDC 栈。 |
 
-`RobotCMDTask()` 默认读取 USART10 的 VTM 格式人工输入，可在构建时选择 UART5 的大疆 DBUS。它负责手操状态和使能。`ChassisTask()` 用普通全向轮解算分配目标速度，处理四轮在线状态和故障锁存。独立的电机任务计算轮速 PID。指令按车体坐标表达，轮速环使用 P630 的反馈。BMI088 姿态走 INS 和 USB CDC，供 NUC 读取。
+Application 的既有底盘命令使用 mm/s、rad/s，电机速度环使用转子 deg/s。公共 MotorManager 使用 rad、rad/s、A、N·m 和摄氏度。转换发生在协议与设备边界，各接口的具体坐标和单位见头文件。
 
-`robot_def.h` 的默认 `MC02_CHASSIS_PROFILE_CONFIRMED=0`。这时 `RobotTask()` 会处理手操消息，电机任务也会运行，但不会注册四只底盘电机或发送四轮电流指令。真实轮位、电调配置和控制上限确认后，才进入四轮联调。 [参数配置](../application/robot_def.h) · [底盘说明](../application/chassis/chassis.md)
+## 默认行为
 
-## 固件里有哪些状态可看
+实物 ID、方向、速度电流上限、控制增益和安装标定的确认位均保留未配置状态。默认构建只运行输入、INS 诊断、裁判接收与 USB 遥测，底盘输出关闭。CAN2/CAN3 仅在配置身份并选择只收模式后注册反馈过滤器。两路受控 24 V 输出保持低电平。BMI088 温控需要独立确认后才启动。
 
-| 入口 | 能看到什么 | 默认状态 |
-|---|---|---|
-| Ozone `mc02_operator_debug` | 手操在线、挡位、是否回中、是否使能和四轮状态。默认构建未注册四轮，此时轮在线位图为零 | 随整车任务更新 |
-| Ozone `mc02_referee_diagnostics` | USART1 最近有效帧、帧数、错误数和在线状态。接入裁判数据后才会变化 | 守护任务约每秒更新 |
-| Type-C USB CDC | `INS → SeaSky → NUC` 的姿态遥测 | 默认编入固件，USB 枚举后发送 |
-| Ozone `wheel_motors[]` | 已注册轮电机的目标、反馈、PID 项和故障码 | 仅在 `MC02_CHASSIS_PROFILE_CONFIRMED=1` 的构建中编入 |
-| Ozone `mc02_p630_feedback_by_id[]`、`mc02_p630_healthy_ids` | CAN1 按电调 ID 观察反馈、故障码和在线位图 | 仅在 `MC02_CHASSIS_FEEDBACK_ONLY=1` 的构建中编入 |
-| Ozone `friction_feedback[]`、`mg_feedback` | CAN2 P630 反馈及 MG `0x9A` / `0x9C` 状态，采样时间单独保存 | 实际 ID 配置后选 `MC02_CAN2_FEEDBACK_ONLY=1`；无控制指令 |
-| `MC02_DEBUG_RTT`、常规日志 | 可选的任务栈余量和日志 | 栈快照默认关闭，Makefile 默认禁用常规日志 |
+MC02、BMI088 和 NUC 安装在云台。INS 默认提供传感器坐标诊断，`installation_confirmed` 和 `bias_confirmed` 区分标定状态。底盘人工控制使用底盘坐标，不把云台 IMU 当底盘航向源。
 
-这些状态由已有应用或任务更新。实车调试时使用与板上固件匹配的 ELF。 [调试连接](VSCode%2BOzone使用方法.md#附录-1-用-daplink-连接-ozone) · [PID 观测表达式](合理地进行PID参数整定.md#mc02-底盘速度环调试)
+## 接口索引
 
-## 文件和验证结果分别放在哪里
+- 电机表、原始反馈、物理量及隔离状态见 [MOTOR_FRAMEWORK](MOTOR_FRAMEWORK.md)。
+- 安全联锁、恢复与看门狗见 [SAFETY_DESIGN](SAFETY_DESIGN.md)。
+- 调度、堆和栈统计见 [RTOS_TASK_DESIGN](RTOS_TASK_DESIGN.md)。
+- PID、数学工具及 INS 坐标约定见 [CONTROL_ALGORITHMS](CONTROL_ALGORITHMS.md)。
+- 裁判、USB 帧与虚拟 MC02 见 [COMMUNICATION_PROTOCOLS](COMMUNICATION_PROTOCOLS.md)。
+- 引脚、DMA、Message RAM 与缓存策略见 [MC02_RESOURCE_MAP](MC02_RESOURCE_MAP.md)。
+- 实物配置与调试入口见 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md) 和 [CALIBRATION_CHECKLIST](CALIBRATION_CHECKLIST.md)。
 
-| 入口 | 实际用途 | 当前验证范围 |
-|---|---|---|
-| `mingw32-make` | 构建常规 MC02 固件，Ozone 默认读 `build/Basic_Framework_MC02.elf` | ARM 编译已通过。当前实板烧录版本未核验 |
-| `python tests/run_offline_tests.py` | 在电脑编译运行回归，用合成指令和模拟外设检验运动学、PID、手操、协议及停车保护 | 主机回归通过。`--spvision-root` 可追加本地 SPVision 解包测试 |
-| `tests/fixtures/omni_profile.h` | 用合成参数编译和测试默认关闭的四轮分支 | ARM 编译和主机回归通过。参数仅供离线测试 |
-| `BENCH=j4310` | 独立入口，CAN3 静默接收 J4310 反馈 | ARM 编译、合成帧和历史数据回放。没有实物台架结果 |
+`reference-check` 仍编译旧通用 DM/HT/LK/舵机/超级电容/裁判 UI 源。旧独立 BMI088 实现归入此组，实际 INS 只使用 `modules/imu`。旧 GM6020/M2006 应用示例已改为当前硬件的禁用骨架，原文件可从 Git 基线查看。
 
-底盘的 `tests/` 用例在电脑上运行。CAN1 反馈调试使用独立构建目录，J4310 使用独立的 `BENCH=j4310` 镜像。 [底盘联调](DEVELOPMENT_ROADMAP.md) · [主机测试入口](../tests/run_offline_tests.py) · [J4310 静默监听](../bench/j4310/README.md)
-
-查硬件端口看 [MC02 资源表](MC02_RESOURCE_MAP.md)，查底盘调试顺序看 [联调步骤](DEVELOPMENT_ROADMAP.md)。`README.md` 下方保留的跃鹿原始说明用于查框架历史。
+最终的已编译、运行接入、离线覆盖和待实物状态统一记录在 [TEST_REPORT](TEST_REPORT.md)。

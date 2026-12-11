@@ -3,6 +3,7 @@
 #include "stdlib.h"
 
 static uint8_t idx;
+static GPIOInstance pool[GPIO_MX_DEVICE_NUM];
 static GPIOInstance *gpio_instance[GPIO_MX_DEVICE_NUM] = {NULL};
 
 /**
@@ -29,8 +30,12 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 
 GPIOInstance *GPIORegister(GPIO_Init_Config_s *GPIO_config)
 {
-    GPIOInstance *ins = (GPIOInstance *)malloc(sizeof(GPIOInstance));
-    memset(ins, 0, sizeof(GPIOInstance));
+    if (idx >= GPIO_MX_DEVICE_NUM)
+        return NULL;
+    for (unsigned i = 0; i < idx; ++i)
+        if (gpio_instance[i]->GPIOx == GPIO_config->GPIOx && gpio_instance[i]->GPIO_Pin == GPIO_config->GPIO_Pin)
+            return NULL;
+    GPIOInstance *ins = &pool[idx];
 
     ins->GPIOx = GPIO_config->GPIOx;
     ins->GPIO_Pin = GPIO_config->GPIO_Pin;
