@@ -13,6 +13,6 @@
 
 每秒采集五个任务的历史最小栈余量、FreeRTOS 当前空闲堆和最小空闲堆。动态任务声明栈合计 11264 B，另有动态 TCB、USB 分配及对齐开销。Idle 128 字和 Timer 256 字使用静态栈。FreeRTOS heap_4 为 25600 B。EKF 的 1604 B 工作区从 C 库堆在 INS 初始化时分配，实时更新无分配。
 
-CAN、UART、Message Center、Daemon、电机实例主要采用静态池。SPI、I2C、PWM、GPIO 等保留初始化期实例分配。Message Center 在短临界区复制消息，INS 与 USB 各有一致快照或发送所有权。CAN 回调仅解析当前帧，通信接收使用已有 IRQ/DMA，未增加每电机线程。
+CAN、UART、SPI、I2C、PWM、GPIO、Message Center、Daemon和电机实例采用静态池，实例在初始化阶段登记。Message Center 在短临界区复制消息，INS 与 USB 各有一致快照或发送所有权。CAN 回调仅解析当前帧，通信接收使用已有 IRQ/DMA，未增加每电机线程。
 
 RTT 日志构建使用 `make RTT=1 BUILD_DIR=build/rtt`。常规固件可直接通过 Ozone 查看所有诊断变量。CPU 频率为当前 Cube 配置的 480 MHz，D-cache 保持关闭，DMA 数据放在可达的 AXI RAM。静态链接占用、最小堆和运行时栈余量采用不同口径，实际数字见 [TEST_REPORT](TEST_REPORT.md)。
