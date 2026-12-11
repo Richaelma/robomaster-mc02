@@ -83,9 +83,9 @@ void USART10_IRQHandler(void);
 void FDCAN3_IT0_IRQHandler(void);
 void FDCAN3_IT1_IRQHandler(void);
 void TIM23_IRQHandler(void);
-/* USER CODE BEGIN EFP */
 void UART8_IRQHandler(void);
 void UART9_IRQHandler(void);
+/* USER CODE BEGIN EFP */
 
 /* USER CODE END EFP */
 

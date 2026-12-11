@@ -622,16 +622,34 @@ void TIM23_IRQHandler(void)
   /* USER CODE END TIM23_IRQn 1 */
 }
 
-/* USER CODE BEGIN 1 */
+/**
+  * @brief This function handles UART8 global interrupt.
+  */
 void UART8_IRQHandler(void)
 {
-    HAL_UART_IRQHandler(&huart8);
+  /* USER CODE BEGIN UART8_IRQn 0 */
+
+  /* USER CODE END UART8_IRQn 0 */
+  HAL_UART_IRQHandler(&huart8);
+  /* USER CODE BEGIN UART8_IRQn 1 */
+
+  /* USER CODE END UART8_IRQn 1 */
 }
 
+/**
+  * @brief This function handles UART9 global interrupt.
+  */
 void UART9_IRQHandler(void)
 {
-    HAL_UART_IRQHandler(&huart9);
+  /* USER CODE BEGIN UART9_IRQn 0 */
+
+  /* USER CODE END UART9_IRQn 0 */
+  HAL_UART_IRQHandler(&huart9);
+  /* USER CODE BEGIN UART9_IRQn 1 */
+
+  /* USER CODE END UART9_IRQn 1 */
 }
 
+/* USER CODE BEGIN 1 */
 
 /* USER CODE END 1 */
