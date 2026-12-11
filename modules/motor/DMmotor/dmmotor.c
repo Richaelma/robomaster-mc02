@@ -1,176 +1,370 @@
 #include "dmmotor.h"
-#include "bsp_dwt.h"
-#include "memory.h"
-#include "general_def.h"
-#include "user_lib.h"
-#include "cmsis_os.h"
-#include "string.h"
-#include "daemon.h"
-#include "stdlib.h"
-#include "bsp_log.h"
 
-static uint8_t idx;
-static DMMotorInstance *dm_motor_instance[DM_MOTOR_CNT];
-static osThreadId dm_task_handle[DM_MOTOR_CNT];
-/* 两个用于将uint值和float值进行映射的函数,在设定发送值和解析反馈值时使用 */
-static uint16_t float_to_uint(float x, float x_min, float x_max, uint8_t bits)
+#include <math.h>
+#include <string.h>
+#include "motor_manager.h"
+#include "safety.h"
+
+enum { DM_ENABLE = 0xFC, DM_DISABLE = 0xFD };
+
+struct DMMotorInstance
 {
-    float span = x_max - x_min;
-    float offset = x_min;
-    return (uint16_t)((x - offset) * ((float)((1 << bits) - 1)) / span);
-}
-static float uint_to_float(int x_int, float x_min, float x_max, int bits)
+    DMMotorConfig config;
+    DmFeedbackConfig decode_config;
+    CANInstance *can;
+    DMMITCommand command;
+    DMMotorStatus status;
+    uint32_t last_command_ms;
+    uint32_t start_ms;
+    uint32_t last_send_ms;
+    uint32_t enable_feedback_frames;
+    uint32_t bus_off_epoch;
+    uint32_t command_generation;
+    bool enable_queued;
+    bool stop_pending;
+    bool stop_queued;
+    bool send_due;
+};
+
+static DMMotorInstance motors[DM_MOTOR_CNT];
+static unsigned motor_count;
+
+static bool FeedbackFresh(const DMMotorInstance *motor, uint32_t now)
 {
-    float span = x_max - x_min;
-    float offset = x_min;
-    return ((float)x_int) * span / ((float)((1 << bits) - 1)) + offset;
-}
-
-static void DMMotorSetMode(DMMotor_Mode_e cmd, DMMotorInstance *motor)
-{
-    memset(motor->motor_can_instace->tx_buff, 0xff, 7);  // 发送电机指令的时候前面7bytes都是0xff
-    motor->motor_can_instace->tx_buff[7] = (uint8_t)cmd; // 最后一位是命令id
-    CANTransmit(motor->motor_can_instace, 1);
-}
-
-static void DMMotorDecode(CANInstance *motor_can)
-{
-    uint16_t tmp; // 用于暂存解析值,稍后转换成float数据,避免多次创建临时变量
-    uint8_t *rxbuff = motor_can->rx_buff;
-    DMMotorInstance *motor = (DMMotorInstance *)motor_can->id;
-    DM_Motor_Measure_s *measure = &(motor->measure); // 将can实例中保存的id转换成电机实例的指针
-
-    DaemonReload(motor->motor_daemon);
-
-    measure->last_position = measure->position;
-    tmp = (uint16_t)((rxbuff[1] << 8) | rxbuff[2]);
-    measure->position = uint_to_float(tmp, DM_P_MIN, DM_P_MAX, 16);
-
-    tmp = (uint16_t)((rxbuff[3] << 4) | rxbuff[4] >> 4);
-    measure->velocity = uint_to_float(tmp, DM_V_MIN, DM_V_MAX, 12);
-
-    tmp = (uint16_t)(((rxbuff[4] & 0x0f) << 8) | rxbuff[5]);
-    measure->torque = uint_to_float(tmp, DM_T_MIN, DM_T_MAX, 12);
-
-    measure->T_Mos = (float)rxbuff[6];
-    measure->T_Rotor = (float)rxbuff[7];
+    return motor->status.frames != 0 &&
+           (uint32_t)(now - motor->status.timestamp_ms) < motor->config.feedback_timeout_ms;
 }
 
-static void DMMotorLostCallback(void *motor_ptr)
+// Caller holds the short interrupt lock used for task/ISR shared state.
+static void StopLocked(DMMotorInstance *motor)
 {
+    const bool active = motor->status.state != DM_MOTOR_STOPPED ||
+                        (motor->status.frames != 0 && motor->status.feedback.status == 1);
+    if (active)
+    {
+        if (!motor->stop_pending)
+        {
+            motor->stop_pending = true;
+            motor->stop_queued = false;
+            motor->send_due = true;
+        }
+        ++motor->command_generation;
+    }
+    motor->status.state = DM_MOTOR_STOPPED;
 }
-void DMMotorCaliEncoder(DMMotorInstance *motor)
+
+static void LatchFaultLocked(DMMotorInstance *motor, uint32_t faults)
 {
-    DMMotorSetMode(DM_CMD_ZERO_POSITION, motor);
-    DWT_Delay(0.1);
+    motor->status.faults |= faults;
+    StopLocked(motor);
 }
-DMMotorInstance *DMMotorInit(Motor_Init_Config_s *config)
+
+static void ObserveSystemFaultsLocked(DMMotorInstance *motor)
 {
-    DMMotorInstance *motor = (DMMotorInstance *)malloc(sizeof(DMMotorInstance));
-    memset(motor, 0, sizeof(DMMotorInstance));
-    
-    motor->motor_settings = config->controller_setting_init_config;
-    PIDInit(&motor->current_PID, &config->controller_param_init_config.current_PID);
-    PIDInit(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
-    PIDInit(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
-    motor->other_angle_feedback_ptr = config->controller_param_init_config.other_angle_feedback_ptr;
-    motor->other_speed_feedback_ptr = config->controller_param_init_config.other_speed_feedback_ptr;
+    const uint32_t epoch = mc02_can_diagnostics[2].bus_off_events;
+    if (epoch != motor->bus_off_epoch || mc02_can_diagnostics[2].bus_off)
+        LatchFaultLocked(motor, DM_FAULT_BUS_OFF);
+    motor->bus_off_epoch = epoch;
+    if (!SafetySystemReady())
+        LatchFaultLocked(motor, DM_FAULT_SAFETY);
+}
 
-    config->can_init_config.can_module_callback = DMMotorDecode;
-    config->can_init_config.id = motor;
-    motor->motor_can_instace = CANRegister(&config->can_init_config);
+static void ObserveTimeoutsLocked(DMMotorInstance *motor, uint32_t now)
+{
+    if (motor->status.state == DM_MOTOR_STOPPED)
+        return;
+    if ((uint32_t)(now - motor->last_command_ms) >= motor->config.command_timeout_ms)
+        LatchFaultLocked(motor, DM_FAULT_COMMAND_TIMEOUT);
+    else if ((motor->status.state == DM_MOTOR_STARTING &&
+              (uint32_t)(now - motor->start_ms) >= motor->config.feedback_timeout_ms) ||
+             (motor->status.state == DM_MOTOR_RUNNING && !FeedbackFresh(motor, now)))
+        LatchFaultLocked(motor, DM_FAULT_FEEDBACK_TIMEOUT);
+}
 
-    Daemon_Init_Config_s conf = {
-        .callback = DMMotorLostCallback,
-        .owner_id = motor,
-        .reload_count = 10,
+static void DecodeDMFeedback(CANInstance *can)
+{
+    DMMotorInstance *motor = can->id;
+    DmFeedback sample;
+    const DmFeedbackResult result = DmFeedbackDecode(
+        &motor->decode_config, can->rx_id, can->rx_buff, can->rx_len, &sample);
+    if (result == DM_FEEDBACK_REJECTED)
+        return;
+
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (result == DM_FEEDBACK_AMBIGUOUS)
+    {
+        ++motor->status.rx_ambiguous;
+        __set_PRIMASK(mask);
+        return;
+    }
+
+    const uint32_t now = HAL_GetTick();
+    motor->status.feedback = sample;
+    motor->status.timestamp_ms = now;
+    ++motor->status.frames;
+    memcpy(motor->status.raw, can->rx_buff, sizeof(motor->status.raw));
+
+    if (sample.status > 1 || (sample.status == 0 && motor->status.state == DM_MOTOR_RUNNING))
+        LatchFaultLocked(motor, DM_FAULT_DEVICE);
+    if (sample.status == 0 && motor->stop_pending && motor->stop_queued)
+    {
+        motor->stop_pending = false;
+        motor->stop_queued = false;
+    }
+
+    MotorFeedback feedback = {
+        .timestamp_ms = now,
+        .valid = MOTOR_VALID_POSITION | MOTOR_VALID_VELOCITY | MOTOR_VALID_TORQUE |
+                 MOTOR_VALID_TEMPERATURE | MOTOR_VALID_FAULT,
+        .position_rad = sample.position_rad,
+        .velocity_rad_s = sample.velocity_rad_s,
+        .torque_nm = sample.torque_nm,
+        .temperature_c = sample.mos_temperature_c > sample.winding_temperature_c ?
+                         sample.mos_temperature_c : sample.winding_temperature_c,
+        .fault_code = sample.status > 1 ? sample.status : 0,
     };
-    motor->motor_daemon = DaemonRegister(&conf);
+    memcpy(feedback.raw, can->rx_buff, sizeof(feedback.raw));
+    MotorManagerPublish(3, motor->config.master_id, &feedback);
+    __set_PRIMASK(mask);
+}
 
-    DMMotorEnable(motor);
-    DMMotorSetMode(DM_CMD_MOTOR_MODE, motor);
-    DWT_Delay(0.1);
-    DMMotorCaliEncoder(motor);
-    DWT_Delay(0.1);
-    dm_motor_instance[idx++] = motor;
+static bool PositiveFinite(float value) { return isfinite(value) && value > 0.0f; }
+
+DMMotorInstance *DMMotorInit(const DMMotorConfig *config)
+{
+    if (!config || motor_count == DM_MOTOR_CNT || !config->protocol_confirmed ||
+        config->can_handle != &hcan3 || config->device_id == 0 || config->device_id > 0x7FF ||
+        config->master_id == 0 || config->master_id > 0x7FF ||
+        !PositiveFinite(config->position_limit_rad) || !PositiveFinite(config->velocity_limit_rad_s) ||
+        !PositiveFinite(config->torque_scale_nm) || !PositiveFinite(config->torque_limit_nm) ||
+        config->torque_limit_nm > config->torque_scale_nm || config->feedback_timeout_ms == 0 ||
+        config->command_timeout_ms == 0 || config->control_period_ms == 0)
+        return NULL;
+    for (unsigned i = 0; i < motor_count; ++i)
+        // The manufacturer's control matching uses the low eight CAN-ID bits.
+        if ((motors[i].config.device_id & 0xFFu) == (config->device_id & 0xFFu) ||
+            motors[i].config.master_id == config->master_id)
+            return NULL;
+
+    DMMotorInstance *motor = &motors[motor_count];
+    *motor = (DMMotorInstance){
+        .config = *config,
+        .decode_config = {
+            .master_id = config->master_id,
+            .device_can_id = config->device_id,
+            .position_limit_rad = config->position_limit_rad,
+            .velocity_limit_rad_s = config->velocity_limit_rad_s,
+            .torque_limit_nm = config->torque_scale_nm,
+        },
+        .bus_off_epoch = mc02_can_diagnostics[2].bus_off_events,
+    };
+    CAN_Init_Config_s can_config = {
+        .can_handle = config->can_handle,
+        .tx_id = config->device_id,
+        .rx_id = config->master_id,
+        .can_module_callback = DecodeDMFeedback,
+        .id = motor,
+    };
+    motor->can = CANRegister(&can_config);
+    if (!motor->can)
+        return NULL;
+    ++motor_count;
     return motor;
 }
 
-void DMMotorSetRef(DMMotorInstance *motor, float ref)
+bool DMMotorSetMITCommand(DMMotorInstance *motor, const DMMITCommand *command)
 {
-    motor->pid_ref = ref;
-}
-
-void DMMotorEnable(DMMotorInstance *motor)
-{
-    motor->stop_flag = MOTOR_ENALBED;
-}
-
-void DMMotorStop(DMMotorInstance *motor)//不使用使能模式是因为需要收到反馈
-{
-    motor->stop_flag = MOTOR_STOP;
-}
-
-void DMMotorOuterLoop(DMMotorInstance *motor, Closeloop_Type_e type)
-{
-    motor->motor_settings.outer_loop_type = type;
-}
-
-
-//@Todo: 目前只实现了力控，更多位控PID等请自行添加
-void DMMotorTask(void const *argument)
-{
-    float  pid_ref, set;
-    DMMotorInstance *motor = (DMMotorInstance *)argument;
-   //DM_Motor_Measure_s *measure = &motor->measure;
-    Motor_Control_Setting_s *setting = &motor->motor_settings;
-    //CANInstance *motor_can = motor->motor_can_instace;
-    //uint16_t tmp;
-    DMMotor_Send_s motor_send_mailbox;
-    while (1)
+    const bool valid = isfinite(command->position_rad) && isfinite(command->velocity_rad_s) &&
+                       isfinite(command->torque_nm) && isfinite(command->kp) && isfinite(command->kd) &&
+                       command->kp >= 0.0f && command->kp <= 500.0f &&
+                       command->kd >= 0.0f && command->kd <= 5.0f;
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    ObserveSystemFaultsLocked(motor);
+    ObserveTimeoutsLocked(motor, HAL_GetTick());
+    if (!valid)
+        LatchFaultLocked(motor, DM_FAULT_COMMAND);
+    if (motor->status.faults || motor->stop_pending)
     {
-        pid_ref = motor->pid_ref;
-        
-        set = pid_ref;
-        if (setting->motor_reverse_flag == MOTOR_DIRECTION_REVERSE)
-            set *= -1;
-       
-        LIMIT_MIN_MAX(set, DM_T_MIN, DM_T_MAX);
-        motor_send_mailbox.position_des = float_to_uint(0, DM_P_MIN, DM_P_MAX, 16);
-        motor_send_mailbox.velocity_des = float_to_uint(0, DM_V_MIN, DM_V_MAX, 12);
-        motor_send_mailbox.torque_des = float_to_uint(pid_ref, DM_T_MIN, DM_T_MAX, 12);
-        motor_send_mailbox.Kp = 0;
-        motor_send_mailbox.Kd = 0;
-
-        if(motor->stop_flag == MOTOR_STOP)
-            motor_send_mailbox.torque_des = float_to_uint(0, DM_T_MIN, DM_T_MAX, 12);
-
-        motor->motor_can_instace->tx_buff[0] = (uint8_t)(motor_send_mailbox.position_des >> 8);
-        motor->motor_can_instace->tx_buff[1] = (uint8_t)(motor_send_mailbox.position_des);
-        motor->motor_can_instace->tx_buff[2] = (uint8_t)(motor_send_mailbox.velocity_des >> 4);
-        motor->motor_can_instace->tx_buff[3] = (uint8_t)(((motor_send_mailbox.velocity_des & 0xF) << 4) | (motor_send_mailbox.Kp >> 8));
-        motor->motor_can_instace->tx_buff[4] = (uint8_t)(motor_send_mailbox.Kp);
-        motor->motor_can_instace->tx_buff[5] = (uint8_t)(motor_send_mailbox.Kd >> 4);
-        motor->motor_can_instace->tx_buff[6] = (uint8_t)(((motor_send_mailbox.Kd & 0xF) << 4) | (motor_send_mailbox.torque_des >> 8));
-        motor->motor_can_instace->tx_buff[7] = (uint8_t)(motor_send_mailbox.torque_des);
-
-        CANTransmit(motor->motor_can_instace, 1);
-
-        osDelay(2);
+        __set_PRIMASK(mask);
+        return false;
     }
+
+    const uint32_t now = HAL_GetTick();
+    motor->command = *command;
+    motor->last_command_ms = now;
+    ++motor->command_generation;
+    if (motor->status.state == DM_MOTOR_STOPPED)
+    {
+        motor->status.state = DM_MOTOR_STARTING;
+        motor->start_ms = now;
+        motor->enable_queued = false;
+        motor->send_due = true;
+    }
+    __set_PRIMASK(mask);
+    return true;
 }
-void DMMotorControlInit()
+
+void DMMotorStop(DMMotorInstance *motor)
 {
-    char dm_task_name[5] = "dm";
-    // 遍历所有电机实例,创建任务
-    if (!idx)
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    StopLocked(motor);
+    __set_PRIMASK(mask);
+}
+
+bool DMMotorClearFault(DMMotorInstance *motor)
+{
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    ObserveSystemFaultsLocked(motor);
+    const bool allowed = motor->status.state == DM_MOTOR_STOPPED &&
+                         SafetySystemReady() && !mc02_can_diagnostics[2].bus_off &&
+                         (motor->status.frames == 0 || motor->status.feedback.status <= 1);
+    if (allowed)
+        motor->status.faults = 0;
+    __set_PRIMASK(mask);
+    return allowed;
+}
+
+DMMotorStatus DMMotorReadStatus(const DMMotorInstance *motor)
+{
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    DMMotorStatus status = motor->status;
+    __set_PRIMASK(mask);
+    status.online = status.frames != 0 &&
+                    (uint32_t)(HAL_GetTick() - status.timestamp_ms) < motor->config.feedback_timeout_ms;
+    return status;
+}
+
+static float Clamp(float value, float minimum, float maximum)
+{
+    return value < minimum ? minimum : value > maximum ? maximum : value;
+}
+
+static uint16_t EncodeSymmetric(float value, float limit, uint16_t full_scale)
+{
+    return (uint16_t)((Clamp(value, -limit, limit) / limit + 1.0f) * 0.5f * full_scale);
+}
+
+static void PackMIT(const DMMotorConfig *config, const DMMITCommand *command, uint8_t data[8])
+{
+    const uint16_t p = EncodeSymmetric(command->position_rad, config->position_limit_rad, 65535);
+    const uint16_t v = EncodeSymmetric(command->velocity_rad_s, config->velocity_limit_rad_s, 4095);
+    const uint16_t kp = (uint16_t)(command->kp / 500.0f * 4095.0f);
+    const uint16_t kd = (uint16_t)(command->kd / 5.0f * 4095.0f);
+    const uint16_t t = EncodeSymmetric(
+        Clamp(command->torque_nm, -config->torque_limit_nm, config->torque_limit_nm),
+        config->torque_scale_nm, 4095);
+    data[0] = p >> 8;
+    data[1] = p;
+    data[2] = v >> 4;
+    data[3] = (v << 4) | (kp >> 8);
+    data[4] = kp;
+    data[5] = kd >> 4;
+    data[6] = (kd << 4) | (t >> 8);
+    data[7] = t;
+}
+
+static bool IsReservedCommand(const uint8_t data[8])
+{
+    for (unsigned i = 0; i < 7; ++i)
+        if (data[i] != 0xFF)
+            return false;
+    return data[7] >= 0xFB && data[7] <= 0xFE;
+}
+
+static void ControlMotor(DMMotorInstance *motor)
+{
+    enum { NO_FRAME, ENABLE_FRAME, MIT_FRAME, STOP_FRAME } action = NO_FRAME;
+    DMMITCommand command;
+    uint32_t generation;
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    const uint32_t now = HAL_GetTick();
+    ObserveSystemFaultsLocked(motor);
+    ObserveTimeoutsLocked(motor, now);
+
+    if (motor->send_due || (uint32_t)(now - motor->last_send_ms) >= motor->config.control_period_ms)
+    {
+        if (motor->stop_pending)
+            action = STOP_FRAME;
+        else if (motor->status.state != DM_MOTOR_STOPPED)
+        {
+            if (motor->enable_queued && FeedbackFresh(motor, now) &&
+                motor->status.frames != motor->enable_feedback_frames && motor->status.feedback.status == 1)
+                motor->status.state = DM_MOTOR_RUNNING;
+            action = motor->status.state == DM_MOTOR_RUNNING ? MIT_FRAME : ENABLE_FRAME;
+        }
+    }
+    command = motor->command;
+    generation = motor->command_generation;
+    __set_PRIMASK(mask);
+    if (action == NO_FRAME)
         return;
-    for (size_t i = 0; i < idx; i++)
+
+    uint8_t data[8];
+    if (action == MIT_FRAME)
+        PackMIT(&motor->config, &command, data);
+
+    mask = __get_PRIMASK();
+    __disable_irq();
+    ObserveSystemFaultsLocked(motor);
+    ObserveTimeoutsLocked(motor, HAL_GetTick());
+    if (motor->stop_pending)
+        action = STOP_FRAME;
+    else if (generation != motor->command_generation || motor->status.state == DM_MOTOR_STOPPED)
     {
-        char dm_id_buff[2] = {0};
-        __itoa(i, dm_id_buff, 10);
-        strcat(dm_task_name, dm_id_buff);
-        osThreadDef(dm_task_name, DMMotorTask, osPriorityNormal, 0, 128);
-        dm_task_handle[i] = osThreadCreate(osThread(dm_task_name), dm_motor_instance[i]);
+        __set_PRIMASK(mask);
+        return;
     }
+    if (action == MIT_FRAME && IsReservedCommand(data))
+    {
+        LatchFaultLocked(motor, DM_FAULT_COMMAND);
+        action = STOP_FRAME;
+    }
+    if (action != MIT_FRAME)
+    {
+        memset(data, 0xFF, sizeof(data));
+        data[7] = action == STOP_FRAME ? DM_DISABLE : DM_ENABLE;
+    }
+    memcpy(motor->can->tx_buff, data, sizeof(data));
+    motor->last_send_ms = HAL_GetTick();
+    motor->send_due = false;
+    // No waiting while interrupts are masked; prevents Stop racing the enqueue.
+    if (!CANTransmit(motor->can, 0.0f))
+    {
+        ++motor->status.tx_failures;
+        LatchFaultLocked(motor, DM_FAULT_CAN_TX);
+    }
+    else if (action == ENABLE_FRAME)
+    {
+        motor->enable_queued = true;
+        motor->enable_feedback_frames = motor->status.frames;
+    }
+    else if (action == STOP_FRAME)
+        motor->stop_queued = true;
+    __set_PRIMASK(mask);
+}
+
+void DMMotorControl(void)
+{
+    for (unsigned i = 0; i < motor_count; ++i)
+        ControlMotor(&motors[i]);
+}
+
+void DMMotorEmergencyStop(void)
+{
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    for (unsigned i = 0; i < motor_count; ++i)
+    {
+        LatchFaultLocked(&motors[i], DM_FAULT_SAFETY);
+        // A fatal path may call Control in this same tick with scheduling stopped.
+        if (motors[i].stop_pending)
+            motors[i].send_due = true;
+    }
+    __set_PRIMASK(mask);
 }

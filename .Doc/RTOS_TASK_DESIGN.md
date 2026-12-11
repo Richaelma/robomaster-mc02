@@ -3,8 +3,8 @@
 | 任务 | 目标周期 | CMSIS 优先级 | 栈深度，32 位字 | 工作 |
 | --- | ---: | --- | ---: | --- |
 | INS | 1 ms | AboveNormal | 1024 | BMI088 轮询、EKF、有效姿态发布 |
-| Motor | 1 ms | Normal | 384 | 四轮速度环与同组安全检查 |
-| Robot | 5 ms | Normal | 512 | 所选人工输入、底盘、禁用 Gimbal/Shoot 状态 |
+| Motor | 1 ms | Normal | 384 | P630速度环、MG分频收发、J4310 MIT与安全检查 |
+| Robot | 5 ms | Normal | 512 | 所选人工输入、底盘、Gimbal串级PID与Shoot参考提交 |
 | Safety | 10 ms | Normal | 384 | CAN 恢复、Daemon、蜂鸣器、设备超时、看门狗 |
 | Telemetry | 10 ms | BelowNormal | 384 | SeaSky 姿态，1 s 版本诊断帧 |
 | Default | 1000 ms | Normal | 128 | 启动时初始化 USB CDC，之后休眠 |

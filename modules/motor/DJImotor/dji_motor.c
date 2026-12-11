@@ -172,7 +172,7 @@ static void DJIMotorLostCallback(void *motor_ptr)
 // 电机初始化,返回一个电机实例
 static DJIMotorInstance *InitMotor(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
-    uint32_t command_timeout_ms, uint8_t p630_feedback)
+    uint32_t command_timeout_ms, uint8_t p630_feedback, uint8_t group_interlock)
 {
     if (idx >= DJI_MOTOR_CNT)
         return NULL;
@@ -186,6 +186,7 @@ static DJIMotorInstance *InitMotor(
     instance->feedback_timeout_ms = feedback_timeout_ms;
     instance->command_timeout_ms = command_timeout_ms;
     instance->p630_feedback = p630_feedback;
+    instance->group_interlock = group_interlock;
 
     // motor controller init 电机控制器初始化
     PIDInit(&instance->motor_controller.current_PID, &config->controller_param_init_config.current_PID);
@@ -224,32 +225,41 @@ static DJIMotorInstance *InitMotor(
 
 DJIMotorInstance *DJIMotorInit(Motor_Init_Config_s *config)
 {
-    return InitMotor(config, 0, 0, 0, 0);
+    return InitMotor(config, 0, 0, 0, 0, 0);
 }
 
-static DJIMotorInstance *InitWheel(
+static DJIMotorInstance *InitProtectedSpeedMotor(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
-    uint32_t command_timeout_ms, uint8_t p630_feedback)
+    uint32_t command_timeout_ms, uint8_t p630_feedback, uint8_t group_interlock)
 {
     if (idx >= DJI_MOTOR_CNT || config->motor_type != M3508 ||
-        config->can_init_config.tx_id < 1 || config->can_init_config.tx_id > 4 || current_limit == 0 ||
+        config->can_init_config.tx_id < 1 ||
+        config->can_init_config.tx_id > (group_interlock ? 4U : 8U) || current_limit == 0 ||
         current_limit > DJI_M3508_MAX_CURRENT_COMMAND || feedback_timeout_ms == 0 || command_timeout_ms == 0)
         return NULL;
-    return InitMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, p630_feedback);
+    return InitMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms,
+                     p630_feedback, group_interlock);
 }
 
 DJIMotorInstance *DJIMotorInitWheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms)
 {
-    return InitWheel(config, current_limit, feedback_timeout_ms, command_timeout_ms, 0);
+    return InitProtectedSpeedMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, 0, 1);
 }
 
 DJIMotorInstance *DJIMotorInitP630Wheel(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms)
 {
-    return InitWheel(config, current_limit, feedback_timeout_ms, command_timeout_ms, 1);
+    return InitProtectedSpeedMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, 1, 1);
+}
+
+DJIMotorInstance *DJIMotorInitP630Speed(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms)
+{
+    return InitProtectedSpeedMotor(config, current_limit, feedback_timeout_ms, command_timeout_ms, 1, 0);
 }
 
 DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t timeout_ms)
@@ -356,6 +366,7 @@ static void QueueWheelGroup(uint8_t group)
 {
     CANInstance *sender = &sender_assignment[group];
     uint8_t inhibited = 0U;
+    uint16_t stopped_motors = 0;
     const uint32_t interrupt_mask = __get_PRIMASK();
     __disable_irq();
 
@@ -366,9 +377,14 @@ static void QueueWheelGroup(uint8_t group)
         if (motor->sender_group == group && motor->feedback_timeout_ms != 0 &&
             (WheelIsInhibited(motor) || motor->speed_pid_restart))
         {
-            memset(sender->tx_buff, 0, sizeof(sender->tx_buff));
-            inhibited = 1U;
-            break;
+            if (motor->group_interlock)
+            {
+                memset(sender->tx_buff, 0, sizeof(sender->tx_buff));
+                inhibited = 1U;
+                break;
+            }
+            memset(sender->tx_buff + 2 * motor->message_num, 0, sizeof(uint16_t));
+            stopped_motors |= 1U << i;
         }
     }
 
@@ -384,13 +400,14 @@ static void QueueWheelGroup(uint8_t group)
     }
     __set_PRIMASK(interrupt_mask);
 
-    // 组帧期间发生停机或发送失败时，清掉四轮速度环已积累的状态。
-    if (inhibited || !queued)
+    // 组帧期间发生停机或发送失败时，清掉对应速度环已积累的状态。
+    if (inhibited || !queued || stopped_motors)
     {
         for (size_t i = 0; i < idx; ++i)
         {
             DJIMotorInstance *motor = dji_motor_instance[i];
             if (motor->sender_group == group && motor->feedback_timeout_ms != 0 &&
+                (inhibited || !queued || (stopped_motors & (1U << i))) &&
                 motor->motor_controller.speed_PID.HasHistory)
                 PIDReset(&motor->motor_controller.speed_PID);
         }
@@ -418,7 +435,7 @@ void DJIMotorControl()
         if (motor->feedback_timeout_ms == 0)
             continue;
         wheel_groups |= 1U << motor->sender_group;
-        if (WheelIsInhibited(motor))
+        if (motor->group_interlock && WheelIsInhibited(motor))
             inhibited_groups |= 1U << motor->sender_group;
     }
 
@@ -428,9 +445,13 @@ void DJIMotorControl()
         motor = dji_motor_instance[i];
         group = motor->sender_group;
         num = motor->message_num;
-        if (motor->feedback_timeout_ms != 0 && (inhibited_groups & (1U << group)))
+        if (motor->feedback_timeout_ms != 0 &&
+            ((inhibited_groups & (1U << group)) ||
+             (!motor->group_interlock && WheelIsInhibited(motor))))
         {
             memset(sender_assignment[group].tx_buff + 2 * num, 0, sizeof(uint16_t));
+            if (!motor->group_interlock && motor->motor_controller.speed_PID.HasHistory)
+                PIDReset(&motor->motor_controller.speed_PID);
             continue;
         }
         if (motor->speed_pid_restart)

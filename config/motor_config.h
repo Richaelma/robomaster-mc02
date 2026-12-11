@@ -1,7 +1,7 @@
 #pragma once
 
-// 非底盘执行器仅允许独立反馈观察，整车不注册任何控制实例。
-// TODO(实物)：读取两只 P630 的 ID（1..8）与 MG CAN ID（1..32），再打开只收构建。
+// CAN2/CAN3 默认不输出。填入实物参数并确认配置后，可选择只收诊断或主动控制。
+// TODO(实物)：读取两只 P630 的 ID（1..8）与 MG CAN ID（V236:1..32，V240:1..63）。
 #ifndef MC02_CAN2_FEEDBACK_ONLY
 #define MC02_CAN2_FEEDBACK_ONLY 0
 #endif
@@ -10,10 +10,14 @@
 #define MC02_FRICTION_RIGHT_ID 0
 #define MC02_MG_CAN_ID 0
 #endif
+#ifndef MC02_MG_PROTOCOL_VERSION
+#define MC02_MG_PROTOCOL_VERSION 0 // 未配置0，明确选择236或240，禁止自动推断。
+#endif
 #if MC02_CAN2_FEEDBACK_ONLY && \
     (MC02_FRICTION_LEFT_ID < 1 || MC02_FRICTION_LEFT_ID > 8 || \
      MC02_FRICTION_RIGHT_ID < 1 || MC02_FRICTION_RIGHT_ID > 8 || \
-     MC02_FRICTION_LEFT_ID == MC02_FRICTION_RIGHT_ID || MC02_MG_CAN_ID < 1 || MC02_MG_CAN_ID > 32)
+     MC02_FRICTION_LEFT_ID == MC02_FRICTION_RIGHT_ID || MC02_MG_CAN_ID < 1 || \
+     MC02_MG_CAN_ID > (MC02_MG_PROTOCOL_VERSION == 240 ? 63 : 32))
 #error "Configure the actual CAN2 P630 and MG IDs before enabling feedback capture"
 #endif
 // Yaw / Pitch 均为 J4310-2EC，设备 ID、Master ID 和量程待原厂上位机读回。
@@ -85,7 +89,7 @@
 #define MC02_CHASSIS_ALL_WHEELS_MASK 0x0fu
 
 
-// CAN3 仅监听。ID/量程需用原厂上位机读回，再打开监听开关。
+// CAN3 只收诊断。主动控制参数另见下方，ID/量程须用原厂上位机读回。
 #ifndef MC02_CAN3_FEEDBACK_ONLY
 #define MC02_CAN3_FEEDBACK_ONLY 0
 #endif
@@ -130,4 +134,112 @@
 #endif
 #ifndef MC02_CHASSIS_COMMAND_TIMEOUT_MS
 #define MC02_CHASSIS_COMMAND_TIMEOUT_MS 30u
+#endif
+
+// 主动控制参数。所有实物量保持未配置，软件周期是初始调度策略。
+#ifndef MC02_CAN2_BITRATE_CONFIRMED
+#define MC02_CAN2_BITRATE_CONFIRMED 0 // 逐台确认设备波特率匹配当前Cube配置。
+#endif
+#ifndef MC02_CAN3_BITRATE_CONFIRMED
+#define MC02_CAN3_BITRATE_CONFIRMED 0
+#endif
+#ifndef MC02_ACTUATOR_COMMAND_TIMEOUT_MS
+#define MC02_ACTUATOR_COMMAND_TIMEOUT_MS 100u // 上层命令必须周期刷新。
+#endif
+#ifndef MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS
+#define MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS 100u
+#endif
+#ifndef MC02_FRICTION_PROFILE_CONFIRMED
+#define MC02_FRICTION_PROFILE_CONFIRMED 0
+#endif
+#ifndef MC02_FRICTION_DIRECTIONS
+#define MC02_FRICTION_DIRECTIONS {0, 0} // 左/右，应用正转速到电机方向，±1。
+#endif
+#ifndef MC02_FRICTION_MAX_RPM
+#define MC02_FRICTION_MAX_RPM {0.0f, 0.0f} // 两只无减速箱电机转子RPM。
+#endif
+#ifndef MC02_FRICTION_CURRENT_LIMITS
+#define MC02_FRICTION_CURRENT_LIMITS {0, 0} // P630电流原始计数，协议16384对应20A。
+#endif
+#ifndef MC02_FRICTION_SPEED_PIDS
+#define MC02_FRICTION_SPEED_PIDS {{.Kp = 0}, {.Kp = 0}} // 输入转子deg/s，输出电流原始计数。
+#endif
+#ifndef MC02_MG_PROFILE_CONFIRMED
+#define MC02_MG_PROFILE_CONFIRMED 0
+#endif
+#ifndef MC02_MG_PROTOCOL_CONFIRMED
+#define MC02_MG_PROTOCOL_CONFIRMED 0 // 型号、固件、协议版本、单位与内部限制读回。
+#endif
+#ifndef MC02_MG_FEEDBACK_ID
+#define MC02_MG_FEEDBACK_ID 0u // 按当前固件AckID读回填写。
+#endif
+#ifndef MC02_MG_DIRECTION
+#define MC02_MG_DIRECTION 0 // 应用输出轴正方向与协议电机正方向关系，±1。
+#endif
+#ifndef MC02_MG_REDUCTION_RATIO
+#define MC02_MG_REDUCTION_RATIO 0.0f // 电机侧角度/输出轴角度，按实物及固件核对。
+#endif
+#ifndef MC02_MG_CURRENT_A_PER_LSB
+#define MC02_MG_CURRENT_A_PER_LSB 0.0f // 厂家不同版本比例有差异，不能套通用常量。
+#endif
+#ifndef MC02_MG_CURRENT_LIMIT_A
+#define MC02_MG_CURRENT_LIMIT_A 0.0f
+#endif
+#ifndef MC02_MG_MAX_OUTPUT_SPEED_RAD_S
+#define MC02_MG_MAX_OUTPUT_SPEED_RAD_S 0.0f
+#endif
+#ifndef MC02_MG_POSITION_LIMITS_CONFIRMED
+#define MC02_MG_POSITION_LIMITS_CONFIRMED 0
+#endif
+#ifndef MC02_MG_POSITION_CONTROL_CONFIRMED
+#define MC02_MG_POSITION_CONTROL_CONFIRMED 0 // 位置零点、限位和电机内部最大电流已读回确认，才允许0xA4。
+#endif
+#ifndef MC02_MG_OUTPUT_ZERO_RAD
+#define MC02_MG_OUTPUT_ZERO_RAD 0.0f
+#define MC02_MG_MIN_OUTPUT_POSITION_RAD 0.0f
+#define MC02_MG_MAX_OUTPUT_POSITION_RAD 0.0f
+#endif
+#ifndef MC02_MG_CONTROL_PERIOD_MS
+#define MC02_MG_CONTROL_PERIOD_MS 5u
+#endif
+#ifndef MC02_GIMBAL_PROFILE_CONFIRMED
+#define MC02_GIMBAL_PROFILE_CONFIRMED 0
+#endif
+#ifndef MC02_J4310_PROTOCOL_CONFIRMED
+#define MC02_J4310_PROTOCOL_CONFIRMED 0 // 两台型号/固件、MIT模式、P/V/T量程及内部限流读回。
+#endif
+#ifndef MC02_GIMBAL_DIRECTIONS
+#define MC02_GIMBAL_DIRECTIONS {0, 0} // Yaw/Pitch电机输出轴到关节正方向，±1。
+#endif
+#ifndef MC02_GIMBAL_EXTERNAL_RATIOS
+#define MC02_GIMBAL_EXTERNAL_RATIOS {0.0f, 0.0f} // 电机输出轴/关节；不重复计入J4310内部减速。
+#endif
+#ifndef MC02_GIMBAL_JOINT_ZEROS_RAD
+#define MC02_GIMBAL_JOINT_ZEROS_RAD {0.0f, 0.0f} // 电机反馈坐标下的机械零点。
+#endif
+#ifndef MC02_GIMBAL_MIN_ANGLES_RAD
+#define MC02_GIMBAL_MIN_ANGLES_RAD {0.0f, 0.0f} // 关节坐标机械下限。
+#define MC02_GIMBAL_MAX_ANGLES_RAD {0.0f, 0.0f}
+#endif
+#ifndef MC02_GIMBAL_MAX_SPEEDS_RAD_S
+#define MC02_GIMBAL_MAX_SPEEDS_RAD_S {0.0f, 0.0f} // 关节角速度上限。
+#endif
+#ifndef MC02_GIMBAL_TORQUE_LIMITS_NM
+#define MC02_GIMBAL_TORQUE_LIMITS_NM {0.0f, 0.0f} // J4310输出轴扭矩指令上限。
+#endif
+#ifndef MC02_GIMBAL_POSITION_PIDS
+#define MC02_GIMBAL_POSITION_PIDS {{.Kp = 0}, {.Kp = 0}} // 关节/姿态角误差rad→关节rad/s。
+#define MC02_GIMBAL_VELOCITY_PIDS {{.Kp = 0}, {.Kp = 0}} // 关节rad/s→电机输出轴Nm。
+#endif
+#ifndef MC02_GIMBAL_KINEMATICS_CONFIRMED
+#define MC02_GIMBAL_KINEMATICS_CONFIRMED 0 // Yaw在前、Pitch在后的串联两轴及零位/轴向已确认。
+#endif
+#ifndef MC02_GIMBAL_AXES_HOME
+#define MC02_GIMBAL_AXES_HOME {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}} // 零Pitch时，已校正IMU刚体坐标中的Yaw/Pitch正轴单位向量。
+#endif
+#if MC02_CAN2_FEEDBACK_ONLY && (MC02_FRICTION_PROFILE_CONFIRMED || MC02_MG_PROFILE_CONFIRMED)
+#error "Use active device registration instead of the all-CAN2 receive-only profile"
+#endif
+#if MC02_CAN3_FEEDBACK_ONLY && MC02_GIMBAL_PROFILE_CONFIRMED
+#error "Select active gimbal registration or CAN3 receive-only registration"
 #endif

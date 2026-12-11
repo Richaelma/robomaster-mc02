@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [all, diagnostic, chassis-feedback, synthetic, reference-check, passive, j4310, dbus, rtt]
+        profile: [all, diagnostic, chassis-feedback, synthetic, actuators-synthetic, reference-check, passive, j4310, dbus, rtt]
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi

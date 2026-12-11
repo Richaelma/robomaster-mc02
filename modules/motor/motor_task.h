@@ -20,6 +20,7 @@
  * 
  */
 void MotorControlTask(void);
+void MotorEmergencyStop(void);
 void MotorFeedbackInit(void);
 void MotorFeedbackTask(void);
 

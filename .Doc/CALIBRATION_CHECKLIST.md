@@ -15,11 +15,17 @@
 | 底盘整体确认 | `MC02_CHASSIS_PROFILE_CONFIRMED` | 0 / 1 | 上述全部确认且低输出失联停车通过 |
 | P630 固件模式、ID、反馈频率、内部限流和控制超时 | 逐台电调；MC02 的 `*_TIMEOUT_MS` | ms、Hz、A | 原厂上位机读回及断线实测，MC02 默认反馈20 ms、参考30 ms独立联锁 |
 | P630 角度可信性 | `MC02_P630_ENCODER_CONFIRMED` | 0 / 1 | 实际有编码器模式、掉编码器后的反馈行为 |
-| 两只摩擦轮及 MG ID | `MC02_FRICTION_*_ID/MC02_MG_CAN_ID` | P630 1–8，MG 1–32 | 原厂读回后只开放 CAN2 监听 |
+| 两只摩擦轮及 MG ID | `MC02_FRICTION_*_ID/MC02_MG_CAN_ID` | P630 1–8，MG 按协议版本 | 原厂读回，先监听再确认主动配置 |
+| CAN2/CAN3 波特率与协议 | `MC02_CAN{2,3}_BITRATE_CONFIRMED`、`MC02_{MG,J4310}_PROTOCOL_CONFIRMED` | bit/s、0 / 1 | 与 Cube FDCAN 配置逐台比对，确认 J4310 MIT 模式与内部限流 |
+| 摩擦轮方向、转速、电流和 PID | `MC02_FRICTION_DIRECTIONS/MAX_RPM/CURRENT_LIMITS/SPEED_PIDS/PROFILE_CONFIRMED` | ±1、RPM、原始计数、deg/s→计数 | 两只分别空载台架验证，禁止复制参考车增益 |
+| MG 固件协议、反馈地址、电流比例 | `MC02_MG_PROTOCOL_VERSION/FEEDBACK_ID/CURRENT_A_PER_LSB` | 0 / 236 / 240，11 bit，A/LSB | 上位机或 V240 只读参数核对，不按型号猜量程 |
+| MG 方向、减速比、电流和速度上限 | `MC02_MG_DIRECTION/REDUCTION_RATIO/CURRENT_LIMIT_A/MAX_OUTPUT_SPEED_RAD_S` | ±1、比值、A、输出轴rad/s | 本车实测与厂家参数读回 |
+| MG 零位、行程和位置模式内部限流 | `MC02_MG_OUTPUT_ZERO_RAD/MIN_OUTPUT_POSITION_RAD/MAX_OUTPUT_POSITION_RAD/POSITION_LIMITS_CONFIRMED/POSITION_CONTROL_CONFIRMED` | 输出轴rad、0 / 1 | A4依赖电机内部限流，人工确认，不自动写寄存器 |
 | MG 编码器字段/位宽和角度适用性 | `MC02_MG_ENCODER_COUNTS/OUTPUT_ENCODER_CONFIRMED/ANGLE_FEEDBACK_CONFIRMED` | counts/rev、0 / 1 | 本机固件版本及原厂说明，双路映射尚未证实 |
-| J4310 设备 ID、Master ID 与模式 | `MC02_{YAW,PITCH}_CAN_ID/MASTER_ID` | 11 bit，Master 各不相同 | 本机标签、原厂上位机读回，CAN3 只收 |
+| J4310 设备 ID、Master ID 与模式 | `MC02_{YAW,PITCH}_CAN_ID/MASTER_ID` | 11 bit，Master 各不相同 | 本机标签、原厂上位机读回，先只收核对 |
 | J4310 量程 | `MC02_{YAW,PITCH}_{POSITION_LIMIT_RAD,VELOCITY_LIMIT_RAD_S,TORQUE_LIMIT_NM}` | rad、rad/s、N·m | PMAX/VMAX/TMAX 实际读回 |
-| 云台机械零位、限位、相机到云台外参 | 后续 Application 配置 | rad、m | 实际装配测量，本版无主动云台控制 |
+| 云台方向、外传动、零位、限位与PID | `MC02_GIMBAL_DIRECTIONS/EXTERNAL_RATIOS/JOINT_ZEROS_RAD/MIN_ANGLES_RAD/MAX_ANGLES_RAD/MAX_SPEEDS_RAD_S/TORQUE_LIMITS_NM/POSITION_PIDS/VELOCITY_PIDS` | ±1、比值、rad、rad/s、输出轴Nm | 与 PMAX/VMAX 域一致；不重复计入电机内部减速 |
+| 云台串联顺序与安装轴向 | `MC02_GIMBAL_AXES_HOME/KINEMATICS_CONFIRMED/PROFILE_CONFIRMED` | 校正IMU刚体坐标中的单位正轴、0 / 1 | Yaw在前、Pitch在后，确认前禁用姿态模式 |
 | IMU 安装旋转及确认 | `imu_config.h` 的 `MC02_IMU_SENSOR_TO_GIMBAL_Q/INSTALLATION_CONFIRMED` | {w,x,y,z}，单位四元数 | MC02 安装方向与右手坐标验证 |
 | 陀螺仪零偏、加速度比例及确认 | `imu_config.h` 的 BIAS、SCALE 配置 | rad/s、比例 | 静止重复标定，记录温度与测量方法 |
 | 温控目标、PID、compare 上限及确认 | `imu_config.h` 的 HEATER 配置 | °C、原始 compare | 升温曲线、温度稳定性与过热保护 |
@@ -28,4 +34,4 @@
 | 电源 PCB、ADC 比例与供电功率 | `robot_config.h` 的受控电源状态及后续标定字段 | V、A、W、比例 | 最终 PCB 原理图、分流/分压实测，本版只提供 ADC 原始数值 |
 | 滑环线序、CAN 终端与电调失联停车 | 实物检查记录 | 线序、Ω、ms | 断电核线、转动时丢包/断线/复位试验 |
 
-CAN2/CAN3 监听开关不会授权电机使能或运动。实物参数填写后先执行离线测试和相应构建，再按 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md) 开展联调。
+CAN2/CAN3 监听开关不会授权电机使能或运动。主动控制另需对应 PROFILE、完整参数及显式周期命令。实物参数填写后先执行离线测试和相应构建，再按 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md) 开展联调。控制接口与状态见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。

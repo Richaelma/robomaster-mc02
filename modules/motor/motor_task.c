@@ -2,13 +2,14 @@
 #include "dji_motor.h"
 #include "motor_manager.h"
 #include "lk_feedback.h"
+#include "mg_motor.h"
+#include "dmmotor.h"
 #include "dm_feedback.h"
 #include "robot_def.h"
 #include "safety.h"
 
 #if MC02_CAN2_FEEDBACK_ONLY
 static DJIMotorInstance *friction_feedback[2];
-static LKMGFeedback mg_feedback;
 #endif
 
 #if MC02_CAN3_FEEDBACK_ONLY
@@ -70,7 +71,17 @@ void MotorFeedbackInit(void)
         if (friction_feedback[i] == NULL)
             SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
     }
-    if (!LKMGFeedbackRegister(&mg_feedback, MC02_MG_CAN_HANDLE, MC02_MG_CAN_ID))
+    const MGConfig mg = {
+        .can_handle = MC02_MG_CAN_HANDLE, .device_id = MC02_MG_CAN_ID,
+        .feedback_id = MC02_MG_FEEDBACK_ID, .protocol_version = MC02_MG_PROTOCOL_VERSION,
+        .output_enabled = false, .direction = MC02_MG_DIRECTION,
+        .reduction_ratio = MC02_MG_REDUCTION_RATIO,
+        .current_a_per_lsb = MC02_MG_CURRENT_A_PER_LSB,
+        .position_limits_confirmed = MC02_MG_POSITION_LIMITS_CONFIRMED,
+        .output_zero_rad = MC02_MG_OUTPUT_ZERO_RAD,
+        .feedback_timeout_ms = MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS,
+    };
+    if (!MGInit(&mg))
         SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
 #endif
 #if MC02_CAN3_FEEDBACK_ONLY
@@ -90,12 +101,33 @@ void MotorFeedbackTask(void)
 {
     const uint32_t mask = __get_PRIMASK();
     __disable_irq();
+    const uint32_t now = HAL_GetTick();
     for (unsigned i = 0; i < MOTOR_DEVICE_COUNT; ++i)
-        mc02_motors[i].online = MotorManagerRead(i, HAL_GetTick(), MC02_CHASSIS_FEEDBACK_TIMEOUT_MS).online;
+        mc02_motors[i].online = MotorManagerRead(i, now, i < MOTOR_FRICTION_LEFT ?
+            MC02_CHASSIS_FEEDBACK_TIMEOUT_MS : MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS).online;
     __set_PRIMASK(mask);
 }
 
 void MotorControlTask(void)
 {
     DJIMotorControl();
+#if MC02_MG_PROFILE_CONFIRMED
+    MGTask(HAL_GetTick(), SafetySystemReady());
+#endif
+#if MC02_GIMBAL_PROFILE_CONFIRMED
+    DMMotorControl();
+#endif
+}
+
+void MotorEmergencyStop(void)
+{
+    DJIMotorEmergencyStop();
+#if MC02_MG_PROFILE_CONFIRMED
+    MGStop();
+    MGTask(HAL_GetTick(), false);
+#endif
+#if MC02_GIMBAL_PROFILE_CONFIRMED
+    DMMotorEmergencyStop();
+    DMMotorControl();
+#endif
 }

@@ -4,11 +4,11 @@
 
 ## 启动与运行
 
-`main` 初始化 CubeMX 外设并启动 ADC 原始采样，`RobotInit` 完成 BSP、人工输入、裁判、底盘、被动设备和任务注册。注册异常记录系统故障后返回，保留调试状态。RTOS 启动后 INS、Motor、Robot、Safety、Telemetry 五个任务运行，默认任务完成 USB 枚举初始化。
+`main` 初始化 CubeMX 外设并启动 ADC 原始采样，`RobotInit` 完成 BSP、人工输入、裁判、底盘、可选只收设备、Gimbal/Shoot 和任务注册。注册异常记录系统故障后返回，保留调试状态。RTOS 启动后 INS、Motor、Robot、Safety、Telemetry 五个任务运行，默认任务完成 USB 枚举初始化。
 
 | 层级 | 本工程位置 | 入口与边界 |
 | --- | --- | --- |
-| Application | `application/{chassis,gimbal,shoot,cmd}`、`robot.c` | RobotCMD 只读取构建选择的人工输入。Chassis 接收车体速度。Gimbal/Shoot 提供隔离状态骨架。 |
+| Application | `application/{chassis,gimbal,shoot,cmd}`、`robot.c` | RobotCMD 读取人工底盘输入。Chassis 接收车体速度。Gimbal/Shoot 接收显式目标，计算关节控制量及摩擦轮/拨弹参考。 |
 | Services | `modules/{safety,diagnostics,daemon,message_center}` | 四轮联锁、系统严重故障、定时诊断、设备超时及应用消息。 |
 | Algorithms | `modules/algorithm`、`application/chassis/omni_kinematics.*` | PID、串级、滤波、斜坡、编码器、四元数、EKF、全向轮正逆解算。 |
 | Devices | `modules/{motor,imu,remote,referee,master_machine}` | 各协议自行解析，统一反馈带时间戳和字段有效位。 |
@@ -19,7 +19,7 @@ Application 的既有底盘命令使用 mm/s、rad/s，电机速度环使用转�
 
 ## 默认行为
 
-实物 ID、方向、速度电流上限、控制增益和安装标定的确认位均保留未配置状态。默认构建只运行输入、INS 诊断、裁判接收与 USB 遥测，底盘输出关闭。CAN2/CAN3 仅在配置身份并选择只收模式后注册反馈过滤器。两路受控 24 V 输出保持低电平。BMI088 温控需要独立确认后才启动。
+实物 ID、方向、速度电流上限、控制增益和安装标定的确认位均保留未配置状态。默认构建只运行输入、INS 诊断、裁判接收与 USB 遥测，全部电机输出关闭。CAN2/CAN3 按配置选择只收或主动控制；主动输出还要求完整标定与周期刷新显式命令。两路受控 24 V 输出保持低电平。BMI088 温控需要独立确认后才启动。
 
 MC02、BMI088 和 NUC 安装在云台。INS 默认提供传感器坐标诊断，`installation_confirmed` 和 `bias_confirmed` 区分标定状态。底盘人工控制使用底盘坐标，不把云台 IMU 当底盘航向源。
 
@@ -33,6 +33,6 @@ MC02、BMI088 和 NUC 安装在云台。INS 默认提供传感器坐标诊断，
 - 引脚、DMA、Message RAM 与缓存策略见 [MC02_RESOURCE_MAP](MC02_RESOURCE_MAP.md)。
 - 实物配置与调试入口见 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md) 和 [CALIBRATION_CHECKLIST](CALIBRATION_CHECKLIST.md)。
 
-`reference-check` 仍编译旧通用 DM/HT/LK/舵机/超级电容/裁判 UI 源。旧独立 BMI088 实现归入此组，实际 INS 只使用 `modules/imu`。旧 GM6020/M2006 应用示例已改为当前硬件的禁用骨架，原文件可从 Git 基线查看。
+`reference-check` 仍编译旧 HT/LK9025/舵机/超级电容/裁判 UI 源。DM 驱动已适配两台 J4310 并加入整车运行源。旧独立 BMI088 实现归入参考组，实际 INS 只使用 `modules/imu`。旧 GM6020/M2006 应用示例可从 Git 基线查看。
 
-最终的已编译、运行接入、离线覆盖和待实物状态统一记录在 [TEST_REPORT](TEST_REPORT.md)。
+原平台验证见 [TEST_REPORT](TEST_REPORT.md)，本轮电机主动控制的调用链、验证与待实物状态见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。

@@ -124,6 +124,8 @@ modules/imu/ins_task.c \
 modules/master_machine/master_process.c \
 modules/master_machine/seasky_protocol.c \
 modules/motor/DJImotor/dji_motor.c \
+modules/motor/DMmotor/dmmotor.c \
+modules/motor/LKmotor/mg_motor.c \
 modules/motor/LKmotor/lk_feedback.c \
 modules/motor/motor_task.c \
 modules/oled/oled.c \
@@ -159,7 +161,6 @@ REFERENCE_SOURCES = \
 modules/BMI088/bmi088.c \
 modules/referee/referee_UI.c \
 modules/referee/referee_task.c \
-modules/motor/DMmotor/dmmotor.c \
 modules/motor/HTmotor/HT04.c \
 modules/motor/LKmotor/LK9025.c \
 modules/motor/step_motor/step_motor.c \
@@ -313,7 +314,7 @@ ifeq ($(DEBUG), 1)
 CFLAGS += -g -gdwarf-2
 endif
 
-.PHONY: diagnostic chassis-feedback synthetic offline-tests reference-check reference-objects
+.PHONY: diagnostic chassis-feedback synthetic actuators-synthetic offline-tests reference-check reference-objects
 diagnostic:
 	$(MAKE) BUILD_DIR=build/diagnostic EXTRA_DEFS="-DMC02_CHASSIS_PROFILE_CONFIRMED=0 -DMC02_CHASSIS_FEEDBACK_ONLY=0" all
 
@@ -322,6 +323,10 @@ chassis-feedback:
 
 synthetic:
 	$(MAKE) BUILD_DIR=build/synthetic EXTRA_DEFS="-include tests/fixtures/omni_profile.h" all
+
+# Synthetic fixture only. Never flash this image on the robot.
+actuators-synthetic:
+	$(MAKE) BUILD_DIR=build/actuators-synthetic EXTRA_DEFS="-DACTUATOR_TEST_CONFIGURED=1 -include tests/fixtures/omni_profile.h -include tests/fixtures/actuator_profile.h" all
 
 offline-tests:
 	python tests/run_offline_tests.py

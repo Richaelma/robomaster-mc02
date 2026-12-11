@@ -5,7 +5,6 @@
 #include "task.h"
 #include "ins_task.h"
 #include "motor_task.h"
-#include "dji_motor.h"
 #include "master_process.h"
 #include "rm_referee.h"
 #include "daemon.h"
@@ -84,7 +83,7 @@ static void CheckWatchdog(uint32_t now)
     if (!healthy && !(mc02_safety.critical_faults & SAFETY_FAULT_WATCHDOG))
     {
         SafetyLatchCritical(SAFETY_FAULT_WATCHDOG);
-        DJIMotorEmergencyStop();
+        MotorEmergencyStop();
     }
     if (!mc02_watchdog_started)
     {
@@ -191,7 +190,7 @@ void MC02RtosFatal(uint32_t fault)
 {
     taskDISABLE_INTERRUPTS();
     SafetyLatchCritical(fault);
-    DJIMotorEmergencyStop();
+    MotorEmergencyStop();
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13 | GPIO_PIN_14, GPIO_PIN_RESET);
     if (CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk)
         __BKPT(0);

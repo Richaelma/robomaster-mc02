@@ -1,5 +1,7 @@
 # 2026-12-12 GHOST-MANTA V1.0
 
+本轮 `codex/motor-control-chain` 在平台基线上补齐CAN2摩擦轮独立速度控制、MG V236/V240主动控制与CAN3 J4310 MIT控制，接入Shoot/Gimbal、INS姿态和基座角速度补偿，保持默认禁止输出。完整调用链、协议依据、测试和待实物项见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。以下为此前平台阶段记录。
+
 从review/hardware-adaptation的4e6ee39增量开发。集中实物配置，默认输出禁止，接入固定设备反馈表、独立Safety与Diagnostics、固定周期五任务和IWDG。CAN2/CAN3保持只收，Gimbal/Shoot改为已接入的隔离骨架。
 
 BSP修复注册容量、CAN FIFO排空与恢复、UART错误重启、SPI异步依赖、I2C越界、PWM失败启动、DWT回绕及H723 Flash。INS修复无限初始化、SPI错误传播、未经本车标定的硬编码参数和EKF数值问题。

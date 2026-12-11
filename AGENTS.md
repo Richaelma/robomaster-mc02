@@ -5,7 +5,7 @@
 - 冻结资源见 `config/board_config.h`。CAN1 四轮 P630，CAN2 两个 P630 加 MG4005E-i10，CAN3 Yaw/Pitch J4310-2EC。UART5 DBUS、USART10 VTM、USART1 裁判、USB CDC NUC、SPI2 BMI088、TIM3 CH4 温控。
 - MC02 和 BMI088 在云台，底盘无独立 IMU。安装旋转和零偏确认前只能作传感器诊断。
 - 未确认的实物参数留在 `config/`，零值/确认位表示 UNCONFIGURED。合成数据只放 `tests/fixtures/`。禁止复制参考车 PID、量程或机械零位。
-- 默认禁用输出。仅允许已标定四轮人工底盘。CAN2/CAN3 保持接收隔离，不允许自动使能、清零或设置电机寄存器。不得接入视觉执行器命令。
+- 默认禁用输出。当前任务已授权CAN2摩擦轮/MG与CAN3云台主动控制，须完成集中参数确认并收到显式应用命令后才输出。注册时保持停止，不自动清零或修改电机配置。保留CAN1行为，NUC诊断接收不直接驱动执行器。
 - 原始资料在 `D:/RoboMaster`，只读引用。查阅实现并记录版本和许可，GPL 来源只用于协议研究。
 - 在独立分支开发，保留用户未提交工作。多人修改时按文件划分，Makefile、公共配置和任务入口由集成人统一维护。
 - 验证 `make`、`make diagnostic`、`make chassis-feedback`、`make synthetic`、`make reference-check`、`python tests/run_offline_tests.py`。Windows 可用 `mingw32-make`，工具链通过 PATH 或 GCC_PATH。

@@ -1,5 +1,7 @@
 # V1.0 集成验收报告
 
+本文件保留 `codex/driver-platform-v1` 平台阶段的验收快照。后续 CAN2/CAN3 主动驱动、Gimbal/Shoot 接入及最新构建结果以 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md) 为准。
+
 验收日期为 2026-12-12，开发分支 `codex/driver-platform-v1`。基线为 `4e6ee39`，`main` 为 `7e3005b`。开始时已有未跟踪 `.waylog/`，保持原状。原始资料保留在 `D:/RoboMaster`，当前任务未烧录或操作实物。
 
 ## 实际执行的验证

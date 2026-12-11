@@ -30,7 +30,7 @@
 | 资料与固定版本 | 已核对的内容 | 本工程处理 |
 | --- | --- | --- |
 | NJUPT `630`，`9178e8fac4209e49989565b160a6c7611e0ae7bd`，`applications/app_custom_can_dji.c` | 电流命令分组、反馈 ID、8192 格角度、转子机械 RPM、20/16384 A 比例、有符号温度及故障字节 | 该源文件声明 GPL-3.0-or-later、Copyright 2024–2026 NJUPT Potential。现有 MIT DJImotor 按协议字段适配，P630 内电流环由电调负责，源码未移植。实际固件模式、ID、反馈周期和超时仍待逐台读回。[固定源文件](https://github.com/njupt-robomasters/630/blob/9178e8fac4209e49989565b160a6c7611e0ae7bd/applications/app_custom_can_dji.c) |
-| 达妙 J4310-2EC V1.2 使用说明书 V1.4，2026-09-14 | 第 12 页反馈 16/12/12 位和温度、故障；第 18 页 MST_ID、ESC_ID、PMAX、VMAX、TMAX 寄存器 | 保留候选帧解析、原始值和歧义计数。量程使用本车读回配置，默认零值。设备版本与实际模式待确认，整车 CAN3 使用被动接收接口。原厂文档版权保留在原始资料中。 |
+| 达妙 J4310-2EC V1.2 使用说明书 V1.4，2026-09-14 | 第10–19页模式、MIT控制/反馈、FC/FD、MST_ID、ESC_ID、PMAX、VMAX、TMAX | 本轮在现有DM驱动中实现固定两实例、显式启动/停止及MIT扭矩，Gimbal串级PID与INS参考接入。量程、模式和内部限制仍须本车读回，默认不输出；保留歧义计数，不自动校零或写寄存器。原厂文档版权保留在原始资料中。 |
 | 达妙 J4310-2EC V1.1 使用说明书 V1.3，2026-09-14 | 同样核对反馈与参数章节 | 作为另一硬件版本对照，按实物标签选择。两版共同字段可供解析核对，参数值以本车设备为准。 |
 | dmBots `damiao-document`，`5e5a6932b8f013636415174c7433b9685ba24aa2`，`调试助手使用说明书（达妙驱动控制协议）V1.4.pdf` | 原始 PDF 修订记录，V1.4 发布于 2024-03-06，说明失能/使能状态反馈与调试助手参数操作 | 用作通用驱动协议历史对照。电机具体版本优先采用上两份 J4310 文档。该仓库未见统一代码授权，本工程按厂家公开协议独立解析。[固定文档仓库](https://github.com/dmBots/damiao-document/tree/5e5a6932b8f013636415174c7433b9685ba24aa2) |
 | 上海瓴控 CAN 总线通讯协议 V2.36，`20260326142653f.pdf` | 第 5–7 页 `0x9A/0x9C`；第 16 页 `0x90`；第 17–18 页 `0x92/0x94` | 被动解析分字段记录时间戳，统一反馈只置当前帧的数据有效位，56 bit 多圈值进行符号扩展。SI 角度需配置适用性确认。厂家协议资料用于字段依据，厂家示例工程源码未移植。[下载入口](https://www.lkmotor.cn/Download.aspx?ClassID=21) |
@@ -47,7 +47,9 @@
 | `裁判系统/RoboMaster 2027 机甲大师高校系列赛通信协议 V1.0.0（20261029）.pdf` | `109a5e2a82afd3f253a5ac15aef7bb5e0aa354c6b41e3a6ceca7fed889e619e1` |
 | dmBots 通用驱动 V1.4 PDF，对应上述固定提交的 Git blob | `58011c48d3737a3a5ce8d791738d5afb9522c2a96d3adde336555e0667b1bfb1` |
 
-MG4005E-i10 V3 的双编码器硬件与通用 V2.36 协议之间仍有字段适用性缺口。手册 `0x90` 描述单一 uint16 编码器字段，现有资料未说明独立 18 bit 电机端和 14 bit 输出端的完整读回映射。厂家网站本次网页访问失败，直接 HTTPS 请求握手超时，网络补充资料主要来自销售页，未作为双路协议依据。`dual_encoder_valid` 保持 false，实际读回固件版本与编码器映射列入标定清单。目录中的 `20260609135514f.pdf` 为 MS40–MS120 系列手册，已排除作为 MG 型号依据。
+本轮通过厂家HTTP官网读取了 [CAN V2.40](http://www.lkmotor.cn/upload/20261207174955f.pdf)、MG专用手册和型号原图，补齐V236/V240状态与0x90字段差异，并实现88/A2/A4/81主动链路。厂家确认电机端18位主编码器与减速机端14位辅助编码器，仍未公开两者独立实时CAN映射。0x92/R只是电机角推导的输出坐标，`dual_encoder_valid`保持false；实机固件仍须读回。实际文件、页码、SHA和许可见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。目录中的 `20260609135514f.pdf` 为MS40–MS120手册，已排除作为MG依据。
+
+本轮还阅读 Meta-Embedded-NG 固定提交 `a0ebb9596b9cf5a827140eb4209af1628ea67525` 的 `module/motor/DMmotor/dmmotor.c/.h` 与 `application/gimbal/2yaw_gimbal.c`（MIT），核对MIT打包、串级控制和旋转基座角速度补偿分工。未复制参考车PID、量程、零位或自动使能行为。主动控制采用决策与调用链见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。
 
 ## 已有第三方组件
 

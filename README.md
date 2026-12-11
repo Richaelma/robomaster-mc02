@@ -4,9 +4,10 @@
 
 GHOST-MANTA V1.0 基于单 MC02 / STM32H723 与跃鹿框架。首先打开 `config/motor_config.h` 填写实物参数，默认固件保持禁止执行器输出。整车入口为 `application/robot.c`，任务定义为 `application/robot_task.c`。
 
-CAN1 为四轮 P630，CAN2 为两只 P630 与 MG4005E-i10 被动反馈，CAN3 为 J4310-2EC 被动反馈。人工来源在 VTM/DBUS 中构建选择，NUC 使用 USB CDC SeaSky 姿态与版本诊断帧。Gimbal/Shoot 已接入隔离状态骨架。
+CAN1 为四轮 P630，CAN2 为两只摩擦轮 P630 与 MG4005E-i10，CAN3 为 Yaw/Pitch J4310-2EC。Shoot 提供独立摩擦轮 RPM 和 MG 速度/位置目标，Gimbal 提供关节与 INS 姿态目标；实物参数未确认时保持禁止输出。人工底盘来源在 VTM/DBUS 中构建选择，NUC 使用 USB CDC 遥测，尚无视觉执行器命令路径。
 
 - [配置与开发入口](.Doc/DEVELOPMENT_GUIDE.md)
+- [CAN2/CAN3 控制链路、验收与待确认参数](.Doc/MOTOR_CONTROL_CHAIN.md)
 - [实物标定清单](.Doc/CALIBRATION_CHECKLIST.md)
 - [系统架构与模块索引](.Doc/SYSTEM_ARCHITECTURE.md)
 - [编译、测试与资源报告](.Doc/TEST_REPORT.md)

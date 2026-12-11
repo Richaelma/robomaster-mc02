@@ -1,6 +1,6 @@
 #pragma once
 
-// 已确认的单 MC02 资源。非底盘设备仅允许独立反馈诊断。
+// 已确认的单 MC02 资源。CAN2/CAN3主动输出需配置确认与显式命令。
 #define MC02_CHASSIS_CAN_HANDLE (&hcan1) // CAN1：四轮 M3508 + P630
 #define MC02_FRICTION_CAN_HANDLE (&hcan2) // CAN2：两个无减速箱 M3508 + P630
 #define MC02_MG_CAN_HANDLE (&hcan2) // CAN2：MG4005E-i10 V3 CAN 版

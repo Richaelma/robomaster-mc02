@@ -11,11 +11,12 @@ make -j8
 make diagnostic
 make chassis-feedback
 make synthetic
+make actuators-synthetic
 make reference-check
 python tests/run_offline_tests.py
 ```
 
-常规 ELF 为 `build/Basic_Framework_MC02.elf`，Ozone 工程 `h723ozone.jdebug` 指向该路径。其他目标使用各自子目录。`synthetic` 的参数来自 `tests/fixtures/`，只用于离线构建和测试。更改编译宏或参数集时使用新的 `BUILD_DIR`，避免复用旧对象。CI 自动构建与回归在 `.github/workflows/firmware.yml`。
+常规 ELF 为 `build/Basic_Framework_MC02.elf`，Ozone 工程 `h723ozone.jdebug` 指向该路径。其他目标使用各自子目录。`synthetic` 与 `actuators-synthetic` 参数来自 `tests/fixtures/`，只用于离线构建和测试，禁止烧录。后者验证九电机控制代码同时链接。更改编译宏或参数集时使用新的 `BUILD_DIR`，避免复用旧对象。CI 自动构建与回归在 `.github/workflows/firmware.yml`。
 
 ```sh
 make BUILD_DIR=build/passive EXTRA_DEFS="-include tests/fixtures/passive_motors_profile.h"
@@ -44,7 +45,7 @@ make RTT=1 BUILD_DIR=build/rtt
 
 ## 后续 Application 入口
 
-`application/robot.c` 组织初始化与5 ms应用调度。`cmd/robot_cmd.c` 将已选择的人工来源转为底盘命令，`chassis/chassis.c` 处理车体速度与轮速转换。`gimbal/gimbal.c`、`shoot/shoot.c` 为隔离骨架，当前只提供状态，后续实现行为时遵守已冻结设备范围与授权。
+`application/robot.c` 组织初始化与5 ms应用调度。`cmd/robot_cmd.c` 将人工输入转为底盘命令，`chassis/chassis.c` 处理车体速度与轮速转换。上层通过 `GimbalSetCommand` 周期提交关节/INS姿态目标，通过 `ShootSetCommand` 周期提交左右摩擦轮 RPM 与 MG 速度/位置目标。新接口没有绑定遥控键位，也不接收 NUC 执行器指令。配置、单位与停机恢复说明见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。
 
 NUC 和视觉组可直接运行 `python tools/virtual_mc02.py --help`，模拟姿态、输出录制文件、TCP 或可选串口，并回放混合遥测帧。帧定义见 [COMMUNICATION_PROTOCOLS](COMMUNICATION_PROTOCOLS.md)。
 

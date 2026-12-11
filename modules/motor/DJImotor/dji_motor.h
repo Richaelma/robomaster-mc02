@@ -74,6 +74,7 @@ typedef struct
     volatile uint8_t drive_fault;
     volatile uint8_t speed_pid_restart;
     uint8_t p630_feedback;
+    uint8_t group_interlock; // 四轮底盘同组停止，其余速度电机逐槽保护。
     volatile uint8_t esc_fault_code;
     uint32_t bus_off_epoch;
 } DJIMotorInstance;
@@ -102,6 +103,10 @@ DJIMotorInstance *DJIMotorInitWheel(
     uint32_t command_timeout_ms);
 /* P630 DJI CAN adds an ESC fault code to the C620-compatible feedback frame. */
 DJIMotorInstance *DJIMotorInitP630Wheel(
+    Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
+    uint32_t command_timeout_ms);
+/* P630 speed motor, IDs 1..8. SetRef uses deg/s; stops are independent within a CAN group. */
+DJIMotorInstance *DJIMotorInitP630Speed(
     Motor_Init_Config_s *config, uint16_t current_limit, uint32_t feedback_timeout_ms,
     uint32_t command_timeout_ms);
 /* Register a P630 feedback filter without adding a motor to the control task. */

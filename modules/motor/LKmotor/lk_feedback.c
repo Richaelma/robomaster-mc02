@@ -21,13 +21,17 @@ static uint16_t ReadLE16(const uint8_t *data)
     return (uint16_t)data[0] | ((uint16_t)data[1] << 8);
 }
 
-LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *data,
-                                      size_t length, uint32_t timestamp_ms)
+static LKMGFeedbackResult Decode(LKMGFeedback *feedback, const uint8_t *data,
+                                 size_t length, uint32_t timestamp_ms,
+                                 uint16_t protocol_version, bool passive)
 {
-    if (length != LK_MG_FRAME_SIZE ||
+    const bool control_reply = !passive && length == LK_MG_FRAME_SIZE &&
+                               data[0] >= 0xA1u && data[0] <= 0xA8u;
+    if ((protocol_version != 236u && protocol_version != 240u) ||
+        length != LK_MG_FRAME_SIZE ||
         (data[0] != LK_MG_STATUS1_CODE && data[0] != LK_MG_STATUS2_CODE &&
          data[0] != LK_MG_ENCODER_CODE && data[0] != LK_MG_MULTI_ANGLE_CODE &&
-         data[0] != LK_MG_SINGLE_ANGLE_CODE))
+         data[0] != LK_MG_SINGLE_ANGLE_CODE && !control_reply))
     {
         ++feedback->ignored_frames;
         return LK_MG_FEEDBACK_IGNORED;
@@ -37,7 +41,7 @@ LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *dat
     uint8_t payload = 0U;
     for (size_t i = 1; i < LK_MG_FRAME_SIZE; ++i)
         payload |= data[i];
-    if (payload == 0U)
+    if (passive && payload == 0U)
     {
         ++feedback->ambiguous_frames;
         return LK_MG_FEEDBACK_AMBIGUOUS;
@@ -50,16 +54,33 @@ LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *dat
             .frames = feedback->status1.frames + 1U,
             .timestamp_ms = timestamp_ms,
             .temperature_c = (int8_t)data[1],
-            .bus_voltage_cv = (int16_t)ReadLE16(&data[2]),
+            .bus_voltage_cv = ReadLE16(&data[2]),
             .bus_current_ca = (int16_t)ReadLE16(&data[4]),
-            .motor_state = data[6],
-            .fault_flags = data[7],
+            .motor_state = protocol_version == 240u ? data[6] >> 4 : data[6],
+            .fault_flags = protocol_version == 240u ?
+                ((uint16_t)(data[6] & 0x0fu) << 8) | data[7] : data[7],
         };
         return LK_MG_FEEDBACK_STATUS1;
     }
 
     if (data[0] == LK_MG_ENCODER_CODE)
     {
+        if (protocol_version == 240u)
+        {
+            if (data[1] > 1u || data[2] != 0u || data[3] != 0u)
+            {
+                ++feedback->ignored_frames;
+                return LK_MG_FEEDBACK_IGNORED;
+            }
+            feedback->encoder = (LKMGEncoder){
+                .frames = feedback->encoder.frames + 1u,
+                .timestamp_ms = timestamp_ms,
+                .module_value = (uint32_t)data[4] | ((uint32_t)data[5] << 8) |
+                                ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24),
+                .selector = data[1],
+            };
+            return LK_MG_FEEDBACK_ENCODER;
+        }
         feedback->encoder = (LKMGEncoder){
             .frames = feedback->encoder.frames + 1u,
             .timestamp_ms = timestamp_ms,
@@ -103,6 +124,19 @@ LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *dat
         .encoder_raw = ReadLE16(&data[6]),
     };
     return LK_MG_FEEDBACK_STATUS2;
+}
+
+LKMGFeedbackResult LKMGFeedbackDecode(LKMGFeedback *feedback, const uint8_t *data,
+                                      size_t length, uint32_t timestamp_ms)
+{
+    return Decode(feedback, data, length, timestamp_ms, 236u, true);
+}
+
+LKMGFeedbackResult LKMGFeedbackDecodeVersion(LKMGFeedback *feedback, const uint8_t *data,
+                                             size_t length, uint32_t timestamp_ms,
+                                             uint16_t protocol_version)
+{
+    return Decode(feedback, data, length, timestamp_ms, protocol_version, false);
 }
 
 static void ReceiveStatus(CANInstance *can)

@@ -5,17 +5,26 @@
 #include "motor_manager.h"
 #include "dji_motor.h"
 #include "safety.h"
+#include "robot_def.h"
 
 FDCAN_HandleTypeDef hfdcan1, hfdcan2, hfdcan3;
 static CANInstance listeners[3];
 static DJIMotorInstance passive_p630[2];
 static unsigned listener_count, p630_count;
 static uint32_t now, irq_mask;
+volatile CANBusDiagnostics mc02_can_diagnostics[3];
 uint32_t HAL_GetTick(void) { return now; }
 uint32_t __get_PRIMASK(void) { return irq_mask; }
 void __disable_irq(void) { irq_mask = 1; }
 void __set_PRIMASK(uint32_t value) { irq_mask = value; }
 void DJIMotorControl(void) { }
+void DJIMotorEmergencyStop(void) { }
+uint8_t CANTransmit(CANInstance *instance, float timeout)
+{
+    (void)instance; (void)timeout;
+    assert(!"receive-only runtime must not transmit");
+    return 0;
+}
 DJIMotorInstance *DJIMotorInitP630Feedback(CAN_Init_Config_s config, uint32_t timeout_ms)
 {
     assert(config.can_handle == &hfdcan2 && timeout_ms > 0);
@@ -53,7 +62,7 @@ int main(void)
     now = 1;
     yaw->can_module_callback(yaw);
     assert(mc02_motors[MOTOR_YAW].frames == 1);
-    now = 21;
+    now = MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS+1u;
     MotorFeedbackTask();
     assert(!mc02_motors[MOTOR_YAW].online && irq_mask == 0);
     assert(!MotorManagerRead(MOTOR_YAW, now, 20).feedback.valid);

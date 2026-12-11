@@ -15,7 +15,9 @@ MotorDeviceStatus mc02_motors[MOTOR_DEVICE_COUNT] = {
     [MOTOR_FRICTION_LEFT] = P630_DEVICE(MC02_FRICTION_LEFT_ID, 2, true),
     [MOTOR_FRICTION_RIGHT] = P630_DEVICE(MC02_FRICTION_RIGHT_ID, 2, true),
     [MOTOR_LOADER] = {.type = MOTOR_MG4005, .bus = 2, .device_id = MC02_MG_CAN_ID,
-        .feedback_id = 0x140u + MC02_MG_CAN_ID, .configured = MC02_MG_CAN_ID >= 1 && MC02_MG_CAN_ID <= 32,
+        .feedback_id = MC02_MG_FEEDBACK_ID ? MC02_MG_FEEDBACK_ID : 0x140u + MC02_MG_CAN_ID,
+        .configured = MC02_MG_CAN_ID >= 1 && MC02_MG_CAN_ID <= (MC02_MG_PROTOCOL_VERSION == 240 ? 63 : 32) &&
+            (!MC02_MG_PROFILE_CONFIRMED || (MC02_MG_FEEDBACK_ID >= 1 && MC02_MG_FEEDBACK_ID <= 2047)),
         .isolated = true, .capabilities = MOTOR_VALID_POSITION | MOTOR_VALID_VELOCITY |
             MOTOR_VALID_CURRENT | MOTOR_VALID_TEMPERATURE | MOTOR_VALID_FAULT},
     [MOTOR_YAW] = {.type = MOTOR_J4310, .bus = 3, .device_id = MC02_YAW_CAN_ID,
