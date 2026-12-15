@@ -25,10 +25,10 @@ Copyright (c) 2026 Richaelma.
 | 停止回中/重新使能 | [operator_state.h](../application/cmd/operator_state.h) | `OperatorUpdate`、`OperatorNeutralStop` | 保留epoch变化、失联和模式变化撤销旧使能；不要只看一个开关位 |
 | 底盘目标与联锁 | [chassis.c](../application/chassis/chassis.c) | `InitWheels`、`UpdateWheelDrive`、`ChassisTask` | `MC02_WHEEL_*`、`MC02_CHASSIS_*`；车体mm/s、rad/s到转子deg/s |
 | 全向轮几何/解算 | [omni_kinematics.c](../application/chassis/omni_kinematics.c)、[接口](../application/chassis/omni_kinematics.h) | `OmniKinematicsInit`、`OmniMotorTargets`、`OmniBodyVelocity` | 轮心mm、滚动角deg；转子/轮端比只计一次，转速同比限幅；不是完整里程计 |
-| 云台关节/姿态目标 | [gimbal.c](../application/gimbal/gimbal.c)、[接口](../application/gimbal/gimbal.h) | `GimbalInit`、`GimbalSetCommand`、`GimbalTask` | `MC02_GIMBAL_*`；FREE关节rad、GYRO参考系ZYX rad，目标必须周期刷新 |
+| 云台关节/姿态目标 | [gimbal.c](../application/gimbal/gimbal.c)、[接口](../application/gimbal/gimbal.h) | `GimbalInit`、`GimbalSetCommand`、`GimbalTask` | `MC02_GIMBAL_*`；Yaw=CAN3(ESC_ID 0x02)、Pitch=CAN2(ESC_ID 0x01)，两路波特率确认才登记；FREE关节rad、GYRO参考系ZYX rad，目标必须周期刷新 |
 | 旋转基座补偿 | [gimbal.c](../application/gimbal/gimbal.c) | `OrientationError`、`GimbalTask` | 轴向与安装确认后使用gyro-J*qdot；这是基座角速度估计，没有底盘IMU |
 | 左右摩擦轮 | [shoot.c](../application/shoot/shoot.c) | `InitFriction`、`ShootSetCommand`、`ShootTask` | `MC02_FRICTION_*`；上层转子RPM，驱动速度环deg/s，两个槽独立停机 |
-| MG拨弹速度/位置 | [shoot.c](../application/shoot/shoot.c)、[mg_motor.h](../modules/motor/LKmotor/mg_motor.h) | `MGEnable`、`MGSetSpeed`、`MGSetPosition`、`MGStop`、`MGDisable` | `MC02_MG_*`；只填ID/版本先只读；输出轴rad/s或相对机械零点rad，A4须范围有效并先确认内部限流 |
+| MG拨弹速度/位置 | [shoot.c](../application/shoot/shoot.c)、[mg_motor.h](../modules/motor/LKmotor/mg_motor.h) | `MGEnable`、`MGSetSpeed`、`MGSetPosition`、`MGStop`、`MGDisable` | `MC02_MG_*`；绑定CAN3，主动输出需CAN3波特率确认；只填ID/版本先只读；输出轴rad/s或相对机械零点rad，A4须范围有效并先确认内部限流 |
 | 发射状态/新策略 | [shoot.h](../application/shoot/shoot.h)、[shoot.c](../application/shoot/shoot.c) | `ShootReadFeedback`、`ShootTask` | 当前是基本启停/期限/故障；弹速、单发/连发与热量策略均需另行明确需求 |
 
 ## 电机协议与反馈
@@ -36,10 +36,10 @@ Copyright (c) 2026 Richaelma.
 | 功能 | 优先文件 | 核心入口 | 配置入口与注意事项 |
 |---|---|---|---|
 | P630/M3508 | [dji_motor.c](../modules/motor/DJImotor/dji_motor.c)、[接口](../modules/motor/DJImotor/dji_motor.h) | `DecodeDJIMotor`、`DJIMotorInitP630Wheel/Speed`、`DJIMotorControl` | 大端反馈/组帧、转子RPM、D7故障；四轮同组保护，摩擦轮逐槽保护 |
-| MG V236/V240 | [mg_motor.c](../modules/motor/LKmotor/mg_motor.c)、[lk_feedback.c](../modules/motor/LKmotor/lk_feedback.c) | `MGInit`、`Receive`、`MGTask`、`LKMGFeedbackDecodeVersion`、`MGReadParameter` | 显式版本、AckID、电流比例；只读/运动分离；0x92/R为推导坐标，0x90/0x94仅诊断；旧LK9025已归档到reference/lk9025 |
-| J4310 MIT | [dmmotor.c](../modules/motor/DMmotor/dmmotor.c)、[dm_feedback.c](../modules/motor/DMmotor/dm_feedback.c) | `DMMotorInit`、`PackMIT`、`DMMotorControl`、`DmFeedbackDecode` | ESC_ID/MST_ID和PMAX/VMAX/TMAX实机读回；不自动FB/FE或写寄存器 |
+| MG V236/V240 | [mg_motor.c](../modules/motor/LKmotor/mg_motor.c)、[lk_feedback.c](../modules/motor/LKmotor/lk_feedback.c) | `MGInit`、`Receive`、`MGTask`、`LKMGFeedbackDecodeVersion`、`MGReadParameter` | 实车CAN3，诊断/发布总线由配置句柄映射；显式版本、AckID、电流比例；只读/运动分离；0x92/R为推导坐标，0x90/0x94仅诊断；旧LK9025已归档到reference/lk9025 |
+| J4310 MIT | [dmmotor.c](../modules/motor/DMmotor/dmmotor.c)、[dm_feedback.c](../modules/motor/DMmotor/dm_feedback.c) | `DMMotorInit`、`PackMIT`、`DMMotorControl`、`DmFeedbackDecode` | 每轴按句柄绑定CAN总线（Yaw CAN3/Pitch CAN2），诊断与发布使用同一总线；ESC_ID 0x02/0x01已冻结，MST_ID与PMAX/VMAX/TMAX待实机读回；不自动FB/FE或写寄存器 |
 | 统一反馈表 | [motor_manager.c](../modules/motor/motor_manager.c)、[接口](../modules/motor/motor_manager.h) | `MotorManagerPublish/Read/ConfigValid` | 静态九槽，configured是身份、online是新鲜帧、valid是逐字段可用，均非输出授权 |
-| 只收与统一更新 | [motor_task.c](../modules/motor/motor_task.c) | `MotorFeedbackInit/Task`、`MotorControlTask` | 只收与对应主动登记互斥，避免重复rx_id；MG主动/只收都需明确版本 |
+| 只收与统一更新 | [motor_task.c](../modules/motor/motor_task.c) | `MotorFeedbackInit/Task`、`MotorControlTask` | CAN2只收摩擦轮+Pitch，CAN3只收Yaw+MG；只收与对应主动登记互斥，避免重复rx_id；MG主动/只收都需明确版本 |
 | CAN底层 | [bsp_can.c](../bsp/can/bsp_can.c)、[接口](../bsp/can/bsp_can.h) | `CANRegister`、`ReceiveFIFO`、`CANTransmit`、`CANServiceTask` | 回调运行在ISR，不能阻塞；timeout0只入队一次，恢复不自动解除运动故障 |
 
 协议版本、原始文档页码和许可依据见 [UPSTREAM_REFERENCES](UPSTREAM_REFERENCES.md) 与 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。改协议时先读实际字节布局，保留原始帧和有效位，不凭型号猜数值。

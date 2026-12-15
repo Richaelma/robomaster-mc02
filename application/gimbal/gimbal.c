@@ -6,7 +6,7 @@
  * 关节配置在motor_config.h，安装/零偏在imu_config.h；没有独立底盘IMU。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #include "gimbal.h"
 #include "robot_def.h"
@@ -51,20 +51,22 @@ static void ResetControllers(void)
 
 /**
  * @brief 确认两轴机械/协议配置并登记J4310及串级PID。
- * @note RobotInit调用一次；PMAX/VMAX是电机反馈域，外传动换算后的关节范围须在其内，注册无TX。
+ * @note RobotInit调用一次；Yaw绑定CAN3、Pitch绑定CAN2，两路波特率均确认才登记。
+ * PMAX/VMAX是电机反馈域，外传动换算后的关节范围须在其内，注册无TX。
  */
 void GimbalInit(void)
 {
-    if (!MC02_GIMBAL_PROFILE_CONFIRMED || !MC02_CAN3_BITRATE_CONFIRMED)
+    if (!MC02_GIMBAL_PROFILE_CONFIRMED || !MC02_CAN2_BITRATE_CONFIRMED ||
+        !MC02_CAN3_BITRATE_CONFIRMED)
         return;
     const PID_Init_Config_s position[2] = MC02_GIMBAL_POSITION_PIDS;
     const PID_Init_Config_s velocity[2] = MC02_GIMBAL_VELOCITY_PIDS;
     const DMMotorConfig config[2] = {
-        {MC02_GIMBAL_CAN_HANDLE, MC02_YAW_CAN_ID, MC02_YAW_MASTER_ID,
+        {MC02_YAW_CAN_HANDLE, MC02_YAW_CAN_ID, MC02_YAW_MASTER_ID,
          MC02_YAW_POSITION_LIMIT_RAD, MC02_YAW_VELOCITY_LIMIT_RAD_S,
          MC02_YAW_TORQUE_LIMIT_NM, torque_limits[0], MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS,
          MC02_ACTUATOR_COMMAND_TIMEOUT_MS, 1u, MC02_J4310_PROTOCOL_CONFIRMED},
-        {MC02_GIMBAL_CAN_HANDLE, MC02_PITCH_CAN_ID, MC02_PITCH_MASTER_ID,
+        {MC02_PITCH_CAN_HANDLE, MC02_PITCH_CAN_ID, MC02_PITCH_MASTER_ID,
          MC02_PITCH_POSITION_LIMIT_RAD, MC02_PITCH_VELOCITY_LIMIT_RAD_S,
          MC02_PITCH_TORQUE_LIMIT_NM, torque_limits[1], MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS,
          MC02_ACTUATOR_COMMAND_TIMEOUT_MS, 1u, MC02_J4310_PROTOCOL_CONFIRMED},

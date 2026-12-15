@@ -2,12 +2,12 @@
  * @file dmmotor.c
  * @brief 两台J4310的显式启动、MIT发送与故障停止。
  * @details
- * 固定两实例，CAN3 TX=ESC_ID、RX=MST_ID；Init仅注册，显式目标才FC，确认新status=1后MIT。
+ * 固定两实例，各实例按配置句柄使用CAN2/CAN3，TX=ESC_ID、RX=MST_ID；Init仅注册，显式目标才FC，确认新status=1后MIT。
  * 1 ms Motor任务更新；FD失败/未确认保持停止请求，不自动发送FB清错、FE校零或写寄存器。
  * MIT及反馈依据J4310-2EC V1.1/V1.2手册，版本/页码和量程来源见.Doc/MOTOR_CONTROL_CHAIN.md。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #include "dmmotor.h"
 
@@ -31,6 +31,7 @@ struct DMMotorInstance
     uint32_t enable_feedback_frames;
     uint32_t bus_off_epoch;
     uint32_t command_generation;
+    uint8_t bus; // 物理CAN总线1..3，由配置句柄确定；诊断索引为bus-1。
     bool enable_queued;
     bool stop_pending;
     bool stop_queued;
@@ -39,6 +40,22 @@ struct DMMotorInstance
 
 static DMMotorInstance motors[DM_MOTOR_CNT];
 static unsigned motor_count;
+
+static int BusNumber(const FDCAN_HandleTypeDef *handle)
+{
+    if (handle == &hcan1)
+        return 1;
+    if (handle == &hcan2)
+        return 2;
+    if (handle == &hcan3)
+        return 3;
+    return 0;
+}
+
+static volatile CANBusDiagnostics *DeviceDiagnostics(const DMMotorInstance *motor)
+{
+    return &mc02_can_diagnostics[motor->bus - 1u];
+}
 
 static bool FeedbackFresh(const DMMotorInstance *motor, uint32_t now)
 {
@@ -72,8 +89,9 @@ static void LatchFaultLocked(DMMotorInstance *motor, uint32_t faults)
 
 static void ObserveSystemFaultsLocked(DMMotorInstance *motor)
 {
-    const uint32_t epoch = mc02_can_diagnostics[2].bus_off_events;
-    if (epoch != motor->bus_off_epoch || mc02_can_diagnostics[2].bus_off)
+    volatile CANBusDiagnostics *diagnostics = DeviceDiagnostics(motor);
+    const uint32_t epoch = diagnostics->bus_off_events;
+    if (epoch != motor->bus_off_epoch || diagnostics->bus_off)
         LatchFaultLocked(motor, DM_FAULT_BUS_OFF);
     motor->bus_off_epoch = epoch;
     if (!SafetySystemReady())
@@ -94,7 +112,7 @@ static void ObserveTimeoutsLocked(DMMotorInstance *motor, uint32_t now)
 
 /**
  * @brief 解析本轴CAN反馈、维护启停确认和故障，并发布SI值。
- * @note CAN3 ISR；运动字段位置见dm_feedback.c，MST_ID必须各轴唯一。
+ * @note 所属总线CAN ISR；运动字段位置见dm_feedback.c，同总线MST_ID必须唯一。
  */
 static void DecodeDMFeedback(CANInstance *can)
 {
@@ -140,7 +158,7 @@ static void DecodeDMFeedback(CANInstance *can)
         .fault_code = sample.status > 1 ? sample.status : 0,
     };
     memcpy(feedback.raw, can->rx_buff, sizeof(feedback.raw));
-    MotorManagerPublish(3, motor->config.master_id, &feedback);
+    MotorManagerPublish(motor->bus, motor->config.master_id, &feedback);
     __set_PRIMASK(mask);
 }
 
@@ -148,12 +166,15 @@ static bool PositiveFinite(float value) { return isfinite(value) && value > 0.0f
 
 /**
  * @brief 校验实机协议配置并登记一个固定J4310实例，零发送。
- * @note GimbalInit调用一次；CAN3 TX=ESC_ID、RX=MST_ID，PMAX/VMAX/TMAX来自本机读回。
+ * @note GimbalInit调用一次；句柄决定CAN2/CAN3，TX=ESC_ID、RX=MST_ID，PMAX/VMAX/TMAX来自本机读回。
  */
 DMMotorInstance *DMMotorInit(const DMMotorConfig *config)
 {
-    if (!config || motor_count == DM_MOTOR_CNT || !config->protocol_confirmed ||
-        config->can_handle != &hcan3 || config->device_id == 0 || config->device_id > 0x7FF ||
+    if (!config || motor_count == DM_MOTOR_CNT)
+        return NULL;
+    const int bus = BusNumber(config->can_handle);
+    if (bus < 2 || !config->protocol_confirmed ||
+        config->device_id == 0 || config->device_id > 0x7FF ||
         config->master_id == 0 || config->master_id > 0x7FF ||
         !PositiveFinite(config->position_limit_rad) || !PositiveFinite(config->velocity_limit_rad_s) ||
         !PositiveFinite(config->torque_scale_nm) || !PositiveFinite(config->torque_limit_nm) ||
@@ -161,9 +182,10 @@ DMMotorInstance *DMMotorInit(const DMMotorConfig *config)
         config->command_timeout_ms == 0 || config->control_period_ms == 0)
         return NULL;
     for (unsigned i = 0; i < motor_count; ++i)
-        // The manufacturer's control matching uses the low eight CAN-ID bits.
-        if ((motors[i].config.device_id & 0xFFu) == (config->device_id & 0xFFu) ||
-            motors[i].config.master_id == config->master_id)
+        if (motors[i].bus == (uint8_t)bus &&
+            // The manufacturer's control matching uses the low eight CAN-ID bits.
+            ((motors[i].config.device_id & 0xFFu) == (config->device_id & 0xFFu) ||
+             motors[i].config.master_id == config->master_id))
             return NULL;
 
     DMMotorInstance *motor = &motors[motor_count];
@@ -176,7 +198,8 @@ DMMotorInstance *DMMotorInit(const DMMotorConfig *config)
             .velocity_limit_rad_s = config->velocity_limit_rad_s,
             .torque_limit_nm = config->torque_scale_nm,
         },
-        .bus_off_epoch = mc02_can_diagnostics[2].bus_off_events,
+        .bus = (uint8_t)bus,
+        .bus_off_epoch = mc02_can_diagnostics[bus - 1].bus_off_events,
     };
     CAN_Init_Config_s can_config = {
         .can_handle = config->can_handle,
@@ -251,7 +274,7 @@ bool DMMotorClearFault(DMMotorInstance *motor)
     __disable_irq();
     ObserveSystemFaultsLocked(motor);
     const bool allowed = motor->status.state == DM_MOTOR_STOPPED &&
-                         SafetySystemReady() && !mc02_can_diagnostics[2].bus_off &&
+                         SafetySystemReady() && !DeviceDiagnostics(motor)->bus_off &&
                          (motor->status.frames == 0 || motor->status.feedback.status <= 1);
     if (allowed)
         motor->status.faults = 0;

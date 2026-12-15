@@ -1,13 +1,13 @@
 <!-- @file DEVELOPMENT_ROADMAP.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 实物联调与开发顺序
 
 软件构建和离线回归状态见 [TEST_REPORT](TEST_REPORT.md)，配置及入口见 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md)。
 
-1. 断电核对 MC02 版本、CAN 线序、滑环通道、终端、电源输出与电调 ID。保持 CAN2/CAN3 仅监听。
+1. 断电核对 MC02 版本、CAN 线序、滑环通道、终端、电源输出与电调 ID。保持 CAN2/CAN3 仅监听（CAN2：摩擦轮+Pitch；CAN3：Yaw+MG）。
 2. 使用 CAN1 只收镜像识别轮位、方向、编码器模式、反馈频率与故障字段，记录电调自身控制超时。
 3. 抬轮、限制电流与速度，整定四轮 PID，核对有效轮径和方向投影。确认手操停止回中流程。
 4. 逐项验收人工断线、单轮反馈断线、P630故障、短暂bus-off、CAN提交失败、任务超时及复位，测量实际停车行为。

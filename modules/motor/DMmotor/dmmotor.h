@@ -4,9 +4,10 @@
  * @details
  * 协议PMAX/VMAX/TMAX须实机读回，torque_limit_nm只是前馈限制；内置PD总输出仍依赖电机内部限制。
  * Gimbal当前令MIT kp/kd=0，由MCU串级PID输出扭矩，不重复计算内部减速。
+ * 每个实例按配置句柄绑定物理CAN总线，诊断与反馈发布使用同一总线索引。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #ifndef DMMOTOR_H
 #define DMMOTOR_H
@@ -20,7 +21,7 @@ enum { DM_MOTOR_CNT = 2 };
 
 typedef struct
 {
-    FDCAN_HandleTypeDef *can_handle; // 冻结为CAN3，不能用模式参数改变硬件分配。
+    FDCAN_HandleTypeDef *can_handle; // 按轴绑定物理总线：Yaw=CAN3，Pitch=CAN2；CAN1与未知句柄拒绝。
     uint16_t device_id; // 实机ESC_ID，控制帧标准ID；两轴低8位不能冲突。
     uint16_t master_id; // 实机MST_ID，反馈标准ID，两轴必须唯一。
     float position_limit_rad; // 实机PMAX对称协议范围rad，电机输出轴坐标。

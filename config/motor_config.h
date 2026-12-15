@@ -13,28 +13,24 @@
 #pragma once
 
 // CAN2/CAN3 默认不输出。填入实物参数并确认配置后，可选择只收诊断或主动控制。
+// 新拓扑：CAN2 = 左右摩擦轮 P630 + Pitch J4310；CAN3 = Yaw J4310 + MG4005E-i10。
 // TODO(实物)：读取两只 P630 的 ID（1..8）与 MG CAN ID（V236:1..32，V240:1..63）。
 // MG 只读诊断只需填写 ID 与显式协议版本；运动输出还需填完整其余 MG 参数。
 #ifndef MC02_CAN2_FEEDBACK_ONLY
-#define MC02_CAN2_FEEDBACK_ONLY 0 // 1注册CAN2只收诊断，不加入主动组；身份及MG协议版本须明确。
+#define MC02_CAN2_FEEDBACK_ONLY 0 // 1注册CAN2只收诊断（左右摩擦轮与Pitch），不加入主动组。
 #endif
 #ifndef MC02_FRICTION_LEFT_ID
 #define MC02_FRICTION_LEFT_ID 0 // 左摩擦轮P630节点ID，1..8；0未配置。
 #define MC02_FRICTION_RIGHT_ID 0 // 右摩擦轮P630节点ID，1..8；0未配置。
-#define MC02_MG_CAN_ID 0 // MG实机节点ID；V236为1..32，V240为1..63，0未配置。
+#endif
+#ifndef MC02_MG_CAN_ID
+#define MC02_MG_CAN_ID 0 // MG实机节点ID（CAN3）；V236为1..32，V240为1..63，0未配置。
 #endif
 #ifndef MC02_MG_PROTOCOL_VERSION
-#define MC02_MG_PROTOCOL_VERSION 0 // 0未配置；明确填写236或240，不能按回包外观猜版本。
+#define MC02_MG_PROTOCOL_VERSION 0 // TODO(实物)：按上位机读回固件版本显式填236或240，禁止猜测。
 #endif
-#if MC02_CAN2_FEEDBACK_ONLY && \
-    (MC02_FRICTION_LEFT_ID < 1 || MC02_FRICTION_LEFT_ID > 8 || \
-     MC02_FRICTION_RIGHT_ID < 1 || MC02_FRICTION_RIGHT_ID > 8 || \
-     MC02_FRICTION_LEFT_ID == MC02_FRICTION_RIGHT_ID || MC02_MG_CAN_ID < 1 || \
-     MC02_MG_CAN_ID > (MC02_MG_PROTOCOL_VERSION == 240 ? 63 : 32) || \
-     (MC02_MG_PROTOCOL_VERSION != 236 && MC02_MG_PROTOCOL_VERSION != 240))
-#error "Configure the actual CAN2 P630 IDs and explicit MG ID/protocol version before feedback capture"
-#endif
-// Yaw / Pitch 均为 J4310-2EC，设备 ID、Master ID 和量程待原厂上位机读回。
+// Yaw / Pitch 均为 J4310-2EC，ESC_ID 已冻结为 CAN3=0x02、CAN2=0x01；
+// Master ID 与协议量程仍需原厂上位机读回，不得把 ESC_ID 直接当 Master ID。
 // 独立监听沿用 bench/j4310，台架不发送控制指令。
 
 // CUGB-D-000-承载总装-Z.STEP：以云台轴在底盘平面的投影为原点。
@@ -103,15 +99,22 @@
 #define MC02_CHASSIS_ALL_WHEELS_MASK 0x0fu // 四轮状态位0..3均在线的掩码，非用户标定量。
 
 
-// CAN3 只收诊断。主动控制参数另见下方，ID/量程须用原厂上位机读回。
+// CAN3 只收诊断（Yaw + MG）；CAN2 只收见上方（摩擦轮 + Pitch）。主动控制参数另见下方。
 #ifndef MC02_CAN3_FEEDBACK_ONLY
-#define MC02_CAN3_FEEDBACK_ONLY 0 // 1注册CAN3两轴只收；与主动Gimbal配置互斥。
+#define MC02_CAN3_FEEDBACK_ONLY 0 // 1注册CAN3只收诊断（Yaw与MG）；与主动Gimbal配置互斥。
 #endif
+// Yaw/Pitch 的 ESC_ID 已按最终线束冻结；Master ID 仍未提供（0未知），不得用 ESC_ID 代填。
 #ifndef MC02_YAW_CAN_ID
-#define MC02_YAW_CAN_ID 0 // Yaw电机ESC_ID，11 bit标准ID；本机读回，0未知。
-#define MC02_PITCH_CAN_ID 0 // Pitch电机ESC_ID，11 bit标准ID；本机读回，0未知。
-#define MC02_YAW_MASTER_ID 0 // Yaw反馈MST_ID，两轴须不同；0未知。
-#define MC02_PITCH_MASTER_ID 0 // Pitch反馈MST_ID，两轴须不同；0未知。
+#define MC02_YAW_CAN_ID 0x02 // Yaw电机ESC_ID，11 bit标准ID；位于CAN3。
+#endif
+#ifndef MC02_PITCH_CAN_ID
+#define MC02_PITCH_CAN_ID 0x01 // Pitch电机ESC_ID，11 bit标准ID；位于CAN2。
+#endif
+#ifndef MC02_YAW_MASTER_ID
+#define MC02_YAW_MASTER_ID 0 // Yaw反馈MST_ID（CAN3）；1..2047，0未知待读回。
+#endif
+#ifndef MC02_PITCH_MASTER_ID
+#define MC02_PITCH_MASTER_ID 0 // Pitch反馈MST_ID（CAN2）；1..2047，0未知待读回。
 #endif
 #ifndef MC02_YAW_POSITION_LIMIT_RAD
 #define MC02_YAW_POSITION_LIMIT_RAD 0.0f // Yaw协议PMAX对称量程rad，电机输出轴坐标，非关节机械限位。
@@ -124,14 +127,6 @@
 #ifndef MC02_P630_ENCODER_CONFIRMED
 #define MC02_P630_ENCODER_CONFIRMED 0 // 确认P630编码器模式和8192格角度后才发布位置有效位。
 #endif
-#if MC02_CAN3_FEEDBACK_ONLY && \
-    (MC02_YAW_CAN_ID < 1 || MC02_YAW_CAN_ID > 2047 || \
-     MC02_PITCH_CAN_ID < 1 || MC02_PITCH_CAN_ID > 2047 || \
-     MC02_YAW_MASTER_ID < 1 || MC02_YAW_MASTER_ID > 2047 || \
-     MC02_PITCH_MASTER_ID < 1 || MC02_PITCH_MASTER_ID > 2047 || \
-     MC02_YAW_CAN_ID == MC02_PITCH_CAN_ID || MC02_YAW_MASTER_ID == MC02_PITCH_MASTER_ID)
-#error "Configure distinct CAN3 device and master IDs before passive capture"
-#endif
 
 #ifndef MC02_CHASSIS_FEEDBACK_TIMEOUT_MS
 #define MC02_CHASSIS_FEEDBACK_TIMEOUT_MS 20u // 四轮反馈时效ms；需结合P630实际反馈频率确认。
@@ -142,10 +137,10 @@
 
 // 主动控制参数。所有实物量保持未配置，软件周期是初始调度策略。
 #ifndef MC02_CAN2_BITRATE_CONFIRMED
-#define MC02_CAN2_BITRATE_CONFIRMED 0 // 确认摩擦轮P630波特率与当前Cube设置一致后置1；MG按ID/版本/参数填写解锁，不自动改时序。
+#define MC02_CAN2_BITRATE_CONFIRMED 0 // 确认CAN2摩擦轮P630与Pitch J4310波特率与当前Cube设置一致后置1，不自动改时序。
 #endif
 #ifndef MC02_CAN3_BITRATE_CONFIRMED
-#define MC02_CAN3_BITRATE_CONFIRMED 0 // 确认CAN3电机波特率与当前Cube设置一致后置1。
+#define MC02_CAN3_BITRATE_CONFIRMED 0 // 确认CAN3 Yaw J4310与MG4005E-i10波特率与当前Cube设置一致后置1。
 #endif
 #ifndef MC02_ACTUATOR_COMMAND_TIMEOUT_MS
 #define MC02_ACTUATOR_COMMAND_TIMEOUT_MS 100u // Shoot/Gimbal及新驱动的周期命令期限ms，超时锁停。
@@ -168,12 +163,9 @@
 #ifndef MC02_FRICTION_SPEED_PIDS
 #define MC02_FRICTION_SPEED_PIDS {{.Kp = 0}, {.Kp = 0}} // {左,右}PID配置；输入转子deg/s，输出/积分限幅为电流计数。
 #endif
-// MG4005E-i10 双编码器 CAN 版（CAN2）。以下零值=TODO(台架)未配置，不靠额外确认位放行：
+// MG4005E-i10 双编码器 CAN 版（CAN3）。以下零值=TODO(台架)未配置，不靠额外确认位放行：
 // 协议版本与节点 ID 填写正确即可先只读查询；其余运动参数全部有效后才允许运动帧输出。
 // 电机内部已完成电流/速度/位置闭环，MCU 只下发输出轴目标并执行保护。
-#ifndef MC02_MG_PROTOCOL_VERSION
-#define MC02_MG_PROTOCOL_VERSION 0 // TODO(实物)：按上位机读回固件版本显式填 236 或 240，禁止猜测。
-#endif
 #ifndef MC02_MG_FEEDBACK_ID
 #define MC02_MG_FEEDBACK_ID 0u // 0=默认回复ID 0x140+ID；differentAckId=1 且 V240 时填 0x180+ID。
 #endif
@@ -239,9 +231,25 @@
 #ifndef MC02_GIMBAL_AXES_HOME
 #define MC02_GIMBAL_AXES_HOME {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}} // 零Pitch时，校正IMU刚体坐标中的{Yaw,Pitch}正轴单位向量。
 #endif
+#if MC02_CAN2_FEEDBACK_ONLY && \
+    (MC02_FRICTION_LEFT_ID < 1 || MC02_FRICTION_LEFT_ID > 8 || \
+     MC02_FRICTION_RIGHT_ID < 1 || MC02_FRICTION_RIGHT_ID > 8 || \
+     MC02_FRICTION_LEFT_ID == MC02_FRICTION_RIGHT_ID || \
+     MC02_PITCH_CAN_ID < 1 || MC02_PITCH_CAN_ID > 2047 || \
+     MC02_PITCH_MASTER_ID < 1 || MC02_PITCH_MASTER_ID > 2047)
+#error "Configure the actual CAN2 P630 and Pitch device/master IDs before feedback capture"
+#endif
+#if MC02_CAN3_FEEDBACK_ONLY && \
+    (MC02_YAW_CAN_ID < 1 || MC02_YAW_CAN_ID > 2047 || \
+     MC02_YAW_MASTER_ID < 1 || MC02_YAW_MASTER_ID > 2047 || \
+     MC02_MG_CAN_ID < 1 || \
+     MC02_MG_CAN_ID > (MC02_MG_PROTOCOL_VERSION == 240 ? 63 : 32) || \
+     (MC02_MG_PROTOCOL_VERSION != 236 && MC02_MG_PROTOCOL_VERSION != 240))
+#error "Configure the actual CAN3 Yaw device/master IDs and explicit MG ID/protocol version before feedback capture"
+#endif
 #if MC02_CAN2_FEEDBACK_ONLY && MC02_FRICTION_PROFILE_CONFIRMED
 #error "Use active friction registration instead of the all-CAN2 receive-only profile"
 #endif
-#if MC02_CAN3_FEEDBACK_ONLY && MC02_GIMBAL_PROFILE_CONFIRMED
-#error "Select active gimbal registration or CAN3 receive-only registration"
+#if (MC02_CAN2_FEEDBACK_ONLY || MC02_CAN3_FEEDBACK_ONLY) && MC02_GIMBAL_PROFILE_CONFIRMED
+#error "Select active gimbal registration or matching CAN2/CAN3 receive-only registration"
 #endif

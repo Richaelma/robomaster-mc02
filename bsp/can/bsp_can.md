@@ -20,8 +20,8 @@ MC02（STM32H723VGT6）使用三路 FDCAN，当前全部配置为经典 CAN（Cl
 | 逻辑总线 | HAL 句柄 | RX / TX 引脚 | 当前用途 |
 |---|---|---|---|
 | CAN1 | `hfdcan1` | PD0 / PD1（AF9） | 四轮底盘电机 |
-| CAN2 | `hfdcan2` | PB5 / PB6（AF9） | 摩擦轮与 MG4005E-i10 |
-| CAN3 | `hfdcan3` | PD12 / PD13（AF5） | Yaw / Pitch J4310-2EC |
+| CAN2 | `hfdcan2` | PB5 / PB6（AF9） | 摩擦轮与 Pitch J4310-2EC（ESC_ID 0x01） |
+| CAN3 | `hfdcan3` | PD12 / PD13（AF5） | Yaw J4310-2EC（ESC_ID 0x02）与 MG4005E-i10 |
 
 每路配置 14 个标准过滤器、两个各 4 元素的 RX FIFO、4 元素 TX FIFO，元素最大 8 B；各路标准过滤器编号独立从 0 开始。三路 Message RAM 分区互不重叠，详细地址见 [MC02 资源表](../../.Doc/MC02_RESOURCE_MAP.md)。
 

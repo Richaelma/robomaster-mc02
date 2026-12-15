@@ -22,9 +22,11 @@ FDCAN_HandleTypeDef hfdcan3 = {.Init.StdFiltersNbr = 14};
 static uint32_t now, irq_mask;
 static unsigned filters, tx_count, enable_count, stop_count, abort_count;
 static uint16_t filter_ids[2];
+static FDCAN_HandleTypeDef *filter_buses[2];
 static uint8_t last_frame[2][8];
 static unsigned axis_tx[2];
-static bool fail_tx, bus_off, rx_pending;
+static bool fail_tx, rx_pending;
+static uint8_t bus_off[3];
 static FDCAN_RxHeaderTypeDef rx_header;
 static uint8_t rx_data[8];
 static DMMotorInstance *stop_at_unlock;
@@ -55,6 +57,21 @@ void __set_PRIMASK(uint32_t mask)
 }
 float DWT_GetTimeline_ms(void) { assert(!"CAN must use zero wait"); return (float)now; }
 
+static int BusOf(FDCAN_HandleTypeDef *can)
+{
+    return can == &hfdcan1 ? 0 : can == &hfdcan2 ? 1 : can == &hfdcan3 ? 2 : -1;
+}
+
+static FDCAN_HandleTypeDef *AxisBus(unsigned axis)
+{
+    return axis ? &hfdcan2 : &hfdcan3; // Yaw on CAN3, Pitch on CAN2.
+}
+
+static uint16_t AxisMaster(unsigned axis)
+{
+    return axis ? MC02_PITCH_MASTER_ID : MC02_YAW_MASTER_ID;
+}
+
 static bool Management(const uint8_t data[8])
 {
     for (unsigned i = 0; i < 7; ++i)
@@ -65,7 +82,9 @@ static bool Management(const uint8_t data[8])
 
 int HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *can, const FDCAN_FilterTypeDef *filter)
 {
-    assert(can == &hfdcan3 && filters < 2 && filter->IdType == FDCAN_STANDARD_ID);
+    assert((can == &hfdcan2 || can == &hfdcan3) && filters < 2 &&
+           filter->IdType == FDCAN_STANDARD_ID);
+    filter_buses[filters] = can;
     filter_ids[filters++] = (uint16_t)filter->FilterID1;
     return HAL_OK;
 }
@@ -73,19 +92,26 @@ int HAL_FDCAN_ConfigRxFifoOverwrite(FDCAN_HandleTypeDef *c, uint32_t f, uint32_t
 { (void)c; (void)f; (void)m; return HAL_OK; }
 int HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *c, uint32_t a, uint32_t b, uint32_t d, uint32_t e)
 { (void)c; (void)a; (void)b; (void)d; (void)e; return HAL_OK; }
-int HAL_FDCAN_Start(FDCAN_HandleTypeDef *c) { if (c == &hfdcan3) bus_off = false; return HAL_OK; }
+int HAL_FDCAN_Start(FDCAN_HandleTypeDef *c)
+{
+    const int bus = BusOf(c);
+    if (bus >= 0)
+        bus_off[bus] = 0u;
+    return HAL_OK;
+}
 int HAL_FDCAN_Stop(FDCAN_HandleTypeDef *c) { (void)c; return HAL_OK; }
 int HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *c, uint32_t i, uint32_t b)
 { (void)c; (void)i; (void)b; return HAL_OK; }
 uint32_t HAL_FDCAN_GetTxFifoFreeLevel(FDCAN_HandleTypeDef *c) { (void)c; return 1; }
 int HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *can, FDCAN_TxHeaderTypeDef *header, uint8_t *data)
 {
-    assert(irq_mask && can == &hfdcan3 && header->IdType == FDCAN_STANDARD_ID &&
+    assert(irq_mask && header->IdType == FDCAN_STANDARD_ID &&
            header->FDFormat == FDCAN_CLASSIC_CAN && header->DataLength == FDCAN_DLC_BYTES_8);
+    const unsigned axis = (can == &hfdcan3 && header->Identifier == MC02_YAW_CAN_ID) ? 0u :
+                          (can == &hfdcan2 && header->Identifier == MC02_PITCH_CAN_ID) ? 1u : 2u;
+    assert(axis < 2u);
     if (fail_tx)
         return HAL_ERROR;
-    assert(header->Identifier == MC02_YAW_CAN_ID || header->Identifier == MC02_PITCH_CAN_ID);
-    const unsigned axis = header->Identifier == MC02_YAW_CAN_ID ? 0 : 1;
     memcpy(last_frame[axis], data, 8);
     ++tx_count;
     ++axis_tx[axis];
@@ -103,14 +129,22 @@ int HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *c, uint32_t f, FDCAN_RxHeaderTyp
 int HAL_FDCAN_GetErrorCounters(FDCAN_HandleTypeDef *c, FDCAN_ErrorCountersTypeDef *e)
 { (void)c; *e = (FDCAN_ErrorCountersTypeDef){0}; return HAL_OK; }
 int HAL_FDCAN_GetProtocolStatus(FDCAN_HandleTypeDef *c, FDCAN_ProtocolStatusTypeDef *s)
-{ s->BusOff = c == &hfdcan3 && bus_off; return HAL_OK; }
+{
+    const int bus = BusOf(c);
+    s->BusOff = bus >= 0 ? bus_off[bus] : 0u;
+    return HAL_OK;
+}
 int HAL_FDCAN_AbortTxRequest(FDCAN_HandleTypeDef *c, uint32_t buffers)
-{ assert(c == &hfdcan3 && buffers == 0xFFFFFFFFu); ++abort_count; return HAL_OK; }
+{
+    assert((c == &hfdcan2 || c == &hfdcan3) && buffers == 0xFFFFFFFFu);
+    ++abort_count;
+    return HAL_OK;
+}
 
 static DMMotorConfig Config(unsigned axis)
 {
     return (DMMotorConfig){
-        .can_handle = &hfdcan3,
+        .can_handle = AxisBus(axis),
         .device_id = axis ? MC02_PITCH_CAN_ID : MC02_YAW_CAN_ID,
         .master_id = axis ? MC02_PITCH_MASTER_ID : MC02_YAW_MASTER_ID,
         .position_limit_rad = DM_TEST_POSITION_LIMIT_RAD,
@@ -124,13 +158,13 @@ static DMMotorConfig Config(unsigned axis)
     };
 }
 
-static void Receive(uint16_t master, const uint8_t data[8], unsigned size)
+static void Receive(unsigned axis, const uint8_t data[8], unsigned size)
 {
-    rx_header = (FDCAN_RxHeaderTypeDef){.Identifier = master, .IdType = FDCAN_STANDARD_ID,
+    rx_header = (FDCAN_RxHeaderTypeDef){.Identifier = AxisMaster(axis), .IdType = FDCAN_STANDARD_ID,
         .RxFrameType = FDCAN_DATA_FRAME, .DataLength = size << 16};
     memcpy(rx_data, data, 8);
     rx_pending = true;
-    HAL_FDCAN_RxFifo0Callback(&hfdcan3, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    HAL_FDCAN_RxFifo0Callback(AxisBus(axis), FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
     assert(!rx_pending && irq_mask == 0);
 }
 
@@ -139,7 +173,7 @@ static void Feedback(unsigned axis, unsigned state)
     const uint8_t id = axis ? MC02_PITCH_CAN_ID : MC02_YAW_CAN_ID;
     const uint8_t frame[8] = {(uint8_t)((state << 4) | (id & 0xF)), 0x80, 0, 0x80, 0x08, 0,
                               30, 35};
-    Receive(axis ? MC02_PITCH_MASTER_ID : MC02_YAW_MASTER_ID, frame, 8);
+    Receive(axis, frame, 8);
 }
 
 static void Step(void) { now += DM_TEST_CONTROL_PERIOD_MS; DMMotorControl(); }
@@ -174,29 +208,35 @@ int main(void)
     invalid = config; invalid.torque_limit_nm = 2 * config.torque_scale_nm; assert(!DMMotorInit(&invalid));
     invalid = config; invalid.control_period_ms = 0; assert(!DMMotorInit(&invalid));
     invalid = config; invalid.can_handle = &hfdcan1; assert(!DMMotorInit(&invalid));
+    FDCAN_HandleTypeDef unknown = {0};
+    invalid = config; invalid.can_handle = &unknown; assert(!DMMotorInit(&invalid));
     assert(filters == 0 && tx_count == 0);
     DMMotorInstance *yaw = DMMotorInit(&config);
     assert(yaw);
-    invalid = Config(1); invalid.device_id = config.device_id + 0x100; assert(!DMMotorInit(&invalid));
-    invalid = Config(1); invalid.master_id = config.master_id; assert(!DMMotorInit(&invalid));
+    invalid = Config(1); invalid.can_handle = &hfdcan3;
+    invalid.device_id = config.device_id + 0x100; assert(!DMMotorInit(&invalid));
+    invalid = Config(1); invalid.can_handle = &hfdcan3;
+    invalid.master_id = config.master_id; assert(!DMMotorInit(&invalid));
     config = Config(1);
     DMMotorInstance *pitch = DMMotorInit(&config);
-    assert(pitch && filters == 2 && filter_ids[0] == MC02_YAW_MASTER_ID &&
-           filter_ids[1] == MC02_PITCH_MASTER_ID && !DMMotorInit(&config));
+    assert(pitch && filters == 2 &&
+           filter_buses[0] == &hfdcan3 && filter_ids[0] == MC02_YAW_MASTER_ID &&
+           filter_buses[1] == &hfdcan2 && filter_ids[1] == MC02_PITCH_MASTER_ID &&
+           !DMMotorInit(&config));
     DMMotorControl();
     DMMotorStop(yaw);
     DMMotorControl();
     assert(tx_count == 0);
 
     const uint8_t ambiguous[8] = {MC02_YAW_CAN_ID, 0, 0x33, 0, 0, 0, 0, 0};
-    Receive(MC02_YAW_MASTER_ID, ambiguous, 8);
+    Receive(0, ambiguous, 8);
     assert(DMMotorReadStatus(yaw).rx_ambiguous == 1 && DMMotorReadStatus(yaw).frames == 0);
     uint8_t frame[8] = {MC02_PITCH_CAN_ID, 0, 0, 0, 0, 0, 20, 21};
-    Receive(MC02_YAW_MASTER_ID, frame, 8);
+    Receive(0, frame, 8);
     frame[0] = MC02_YAW_CAN_ID;
-    Receive(MC02_YAW_MASTER_ID, frame, 7);
+    Receive(0, frame, 7);
     assert(DMMotorReadStatus(yaw).frames == 0);
-    Receive(MC02_YAW_MASTER_ID, frame, 8);
+    Receive(0, frame, 8);
     DMMotorStatus status = DMMotorReadStatus(yaw);
     MotorDeviceStatus manager = MotorManagerRead(MOTOR_YAW, now, DM_TEST_FEEDBACK_TIMEOUT_MS);
     assert(status.online && status.feedback.position_rad == -DM_TEST_POSITION_LIMIT_RAD &&
@@ -288,19 +328,40 @@ int main(void)
     assert(DMMotorClearFault(yaw));
 
     Start(yaw, 0, &pure_torque);
-    bus_off = true;
+    bus_off[2] = 1u; // CAN3 belongs to Yaw.
     HAL_FDCAN_ErrorStatusCallback(&hfdcan3, FDCAN_IT_BUS_OFF);
     DMMotorControl();
     assert(DMMotorReadStatus(yaw).faults & DM_FAULT_BUS_OFF);
+    assert(!(DMMotorReadStatus(pitch).faults & DM_FAULT_BUS_OFF));
     assert(!DMMotorClearFault(yaw));
+    assert(DMMotorClearFault(pitch)); // CAN3 bus-off must not block the CAN2 axis.
     CANServiceTask();
     CANServiceTask(); // Observe the hardware state after the service restart.
-    assert(abort_count == 1);
+    assert(abort_count == 1 && mc02_can_diagnostics[2].bus_off_events == 1 &&
+           !mc02_can_diagnostics[2].bus_off);
     Step();
     assert(last_frame[0][7] == 0xFD);
     Feedback(0, 0);
     assert(DMMotorClearFault(yaw));
     assert(DMMotorClearFault(pitch));
+
+    Start(pitch, 1, &pure_torque);
+    bus_off[1] = 1u; // CAN2 belongs to Pitch.
+    HAL_FDCAN_ErrorStatusCallback(&hfdcan2, FDCAN_IT_BUS_OFF);
+    DMMotorControl();
+    assert(DMMotorReadStatus(pitch).faults & DM_FAULT_BUS_OFF);
+    assert(!(DMMotorReadStatus(yaw).faults & DM_FAULT_BUS_OFF));
+    assert(!DMMotorClearFault(pitch));
+    assert(DMMotorClearFault(yaw)); // CAN2 bus-off must not block the CAN3 axis.
+    CANServiceTask();
+    CANServiceTask();
+    assert(abort_count == 2 && mc02_can_diagnostics[1].bus_off_events == 1 &&
+           !mc02_can_diagnostics[1].bus_off && mc02_can_diagnostics[2].bus_off_events == 1);
+    Step();
+    assert(last_frame[1][7] == 0xFD);
+    Feedback(1, 0);
+    assert(DMMotorClearFault(pitch));
+    assert(DMMotorClearFault(yaw));
 
     Start(yaw, 0, &pure_torque);
     mc02_safety.critical_faults = SAFETY_FAULT_ASSERT;

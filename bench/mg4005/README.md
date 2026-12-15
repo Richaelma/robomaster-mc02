@@ -4,7 +4,7 @@ Copyright (c) 2026 Richaelma.
 @last_modified 2026-12-15 -->
 # MG4005E-i10 最小台架验证镜像
 
-`BENCH=mg4005` 生成只链接 HAL、MG 驱动和 `MotorManager` 的独立 CAN2 镜像，不运行整车任务，不自动进入运动。台架使用 24 MHz HSE 直出 FDCAN 时钟、1 Mbit/s、经典标准帧、DLC=8，PB5/PB6 为 FDCAN2 RX/TX。调试器（Ozone）直接观察 `MG_Bench`。
+`BENCH=mg4005` 生成只链接 HAL、MG 驱动和 `MotorManager` 的独立 CAN3 镜像，不运行整车任务，不自动进入运动。台架使用 24 MHz HSE 直出 FDCAN 时钟、1 Mbit/s、经典标准帧、DLC=8，PD12/PD13 为 FDCAN3 RX/TX（AF5），与整车 MG 所在 CAN3 一致。调试器（Ozone）直接观察 `MG_Bench`。
 
 ## 先做只读诊断（默认 MODE=0）
 

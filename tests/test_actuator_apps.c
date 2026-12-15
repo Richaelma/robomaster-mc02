@@ -103,6 +103,28 @@ static CapturedCAN *Captured(FDCAN_HandleTypeDef *bus, uint16_t id)
     return result;
 }
 
+#if ACTUATOR_TEST_CONFIGURED
+static FDCAN_HandleTypeDef *DmBus(unsigned axis)
+{
+    return axis ? &hfdcan2 : &hfdcan3; // Yaw on CAN3, Pitch on CAN2.
+}
+
+static uint16_t DmId(unsigned axis)
+{
+    return axis ? ACT_TEST_PITCH_ID : ACT_TEST_YAW_ID;
+}
+
+static uint16_t DmMaster(unsigned axis)
+{
+    return axis ? ACT_TEST_PITCH_MASTER : ACT_TEST_YAW_MASTER;
+}
+
+static CapturedCAN *DmFrame(unsigned axis)
+{
+    return Captured(DmBus(axis), DmId(axis));
+}
+#endif
+
 static bool DMManagement(const uint8_t data[8])
 {
     for (unsigned i = 0; i < 7; ++i)
@@ -119,7 +141,10 @@ uint8_t CANTransmit(CANInstance *can, float timeout)
     memcpy(frame->data, can->tx_buff, sizeof(frame->data));
     ++frame->count;
     ++total_tx;
-    if (can->can_handle == &hfdcan3)
+    const uint16_t id = (uint16_t)can->txconf.Identifier;
+    const bool dm_frame = (can->can_handle == &hfdcan3 && id == ACT_TEST_YAW_ID) ||
+                          (can->can_handle == &hfdcan2 && id == ACT_TEST_PITCH_ID);
+    if (dm_frame)
     {
         assert(irq_mask);
         if (DMManagement(frame->data))
@@ -130,7 +155,7 @@ uint8_t CANTransmit(CANInstance *can, float timeout)
         else
             ++frame->controls;
     }
-    else if (can->txconf.Identifier == 0x140u + ACT_TEST_MG_ID)
+    else if (can->can_handle == &hfdcan3 && id == 0x140u + ACT_TEST_MG_ID)
     {
         const unsigned command = frame->data[0];
         assert(command != 0x80 && command != 0x9B); // App Stop preserves angle and never clears a device error.
@@ -214,7 +239,7 @@ static void ReceiveDM(unsigned axis, float joint, float rate, unsigned state)
     const uint8_t device = axis ? ACT_TEST_PITCH_ID : ACT_TEST_YAW_ID;
     const uint8_t data[8] = {(uint8_t)((state << 4) | device), position >> 8, position,
         velocity >> 4, (uint8_t)((velocity << 4) | (torque >> 8)), torque, 30, 35};
-    CANInstance *can = Listener(&hfdcan3, axis ? ACT_TEST_PITCH_MASTER : ACT_TEST_YAW_MASTER);
+    CANInstance *can = Listener(DmBus(axis), DmMaster(axis));
     memcpy(can->rx_buff, data, sizeof(data));
     can->rx_len = sizeof(data);
     can->can_module_callback(can);
@@ -236,7 +261,7 @@ static void SetINS(float yaw, float pitch, const float gyro[3])
 
 static float SentTorque(unsigned axis)
 {
-    const CapturedCAN *frame = Captured(&hfdcan3, axis ? ACT_TEST_PITCH_ID : ACT_TEST_YAW_ID);
+    const CapturedCAN *frame = DmFrame(axis);
     assert(!DMManagement(frame->data));
     assert((frame->data[3] & 0xFu) == 0 && frame->data[4] == 0 && frame->data[5] == 0);
     const unsigned raw = ((unsigned)(frame->data[6] & 0xFu) << 8) | frame->data[7];
@@ -248,7 +273,7 @@ static void AssertBothStopped(void)
     assert(GimbalReadFeedback()->mode == GIMBAL_ZERO_FORCE);
     for (unsigned axis = 0; axis < 2; ++axis)
     {
-        const CapturedCAN *frame = Captured(&hfdcan3, axis ? ACT_TEST_PITCH_ID : ACT_TEST_YAW_ID);
+        const CapturedCAN *frame = DmFrame(axis);
         assert(DMManagement(frame->data) && frame->data[7] == 0xFD);
         assert(GimbalReadFeedback()->torque_command_nm[axis] == 0);
     }
@@ -264,12 +289,10 @@ static void ClearGimbal(void)
     GimbalSetCommand(&clear);
     GimbalTask();
     assert(!GimbalReadFeedback()->faults);
-    const unsigned enables = Captured(&hfdcan3, ACT_TEST_YAW_ID)->enables +
-                             Captured(&hfdcan3, ACT_TEST_PITCH_ID)->enables;
+    const unsigned enables = DmFrame(0)->enables + DmFrame(1)->enables;
     ++now_ms;
     ControlTick();
-    assert(enables == Captured(&hfdcan3, ACT_TEST_YAW_ID)->enables +
-                      Captured(&hfdcan3, ACT_TEST_PITCH_ID)->enables);
+    assert(enables == DmFrame(0)->enables + DmFrame(1)->enables);
 }
 
 static void StartGimbal(const Gimbal_Ctrl_Cmd_s *command, float joint_pitch)
@@ -280,16 +303,13 @@ static void StartGimbal(const Gimbal_Ctrl_Cmd_s *command, float joint_pitch)
     GimbalSetCommand(command);
     GimbalTask();
     assert(!GimbalReadFeedback()->faults);
-    const unsigned enables = Captured(&hfdcan3, ACT_TEST_YAW_ID)->enables +
-                             Captured(&hfdcan3, ACT_TEST_PITCH_ID)->enables;
+    const unsigned enables = DmFrame(0)->enables + DmFrame(1)->enables;
     ControlTick();
-    assert(enables + 2 == Captured(&hfdcan3, ACT_TEST_YAW_ID)->enables +
-                          Captured(&hfdcan3, ACT_TEST_PITCH_ID)->enables);
+    assert(enables + 2 == DmFrame(0)->enables + DmFrame(1)->enables);
     ReceiveJoints(0, joint_pitch, 0, 0, 1);
     ++now_ms;
     ControlTick();
-    assert(Captured(&hfdcan3, ACT_TEST_YAW_ID)->controls &&
-           Captured(&hfdcan3, ACT_TEST_PITCH_ID)->controls);
+    assert(DmFrame(0)->controls && DmFrame(1)->controls);
 }
 
 static Gimbal_Ctrl_Cmd_s FreeCommand(void)
@@ -317,15 +337,15 @@ static void TestGimbal(void)
         ExpectNear(SentTorque(i), directions[i]*ACT_TEST_VELOCITY_KP*rates[i]);
     }
     uint8_t held[8];
-    memcpy(held, Captured(&hfdcan3, ACT_TEST_YAW_ID)->data, sizeof(held));
-    const unsigned count = Captured(&hfdcan3, ACT_TEST_YAW_ID)->count;
+    memcpy(held, DmFrame(0)->data, sizeof(held));
+    const unsigned count = DmFrame(0)->count;
     for (unsigned i = 0; i < 4; ++i)
     {
         ++now_ms;
         ControlTick();
-        assert(!memcmp(held, Captured(&hfdcan3, ACT_TEST_YAW_ID)->data, sizeof(held)));
+        assert(!memcmp(held, DmFrame(0)->data, sizeof(held)));
     }
-    assert(Captured(&hfdcan3, ACT_TEST_YAW_ID)->count == count + 4);
+    assert(DmFrame(0)->count == count + 4);
     GimbalTask(); // The existing 5 ms application period updates the held 1 ms torque command.
     command.yaw_rad = ACT_TEST_OUTSIDE_TARGET;
     command.pitch_rad = -ACT_TEST_OUTSIDE_TARGET;
@@ -417,12 +437,22 @@ static void TestGimbal(void)
     ClearGimbal();
 }
 
-static void ReceiveCAN2(uint16_t id, const uint8_t data[8])
+static void ReceiveOn(FDCAN_HandleTypeDef *bus, uint16_t id, const uint8_t data[8])
 {
-    CANInstance *can = Listener(&hfdcan2, id);
+    CANInstance *can = Listener(bus, id);
     memcpy(can->rx_buff, data, sizeof(can->rx_buff));
     can->rx_len = sizeof(can->rx_buff);
     can->can_module_callback(can);
+}
+
+static void ReceiveCAN2(uint16_t id, const uint8_t data[8])
+{
+    ReceiveOn(&hfdcan2, id, data);
+}
+
+static void ReceiveCAN3(uint16_t id, const uint8_t data[8])
+{
+    ReceiveOn(&hfdcan3, id, data);
 }
 
 static void ReceiveFriction(int16_t left_rpm, int16_t right_rpm, uint8_t left_fault)
@@ -448,9 +478,9 @@ static void ReceiveLoader(bool running)
     uint8_t position[8] = {0x92};
     for (unsigned i = 0; i < 7; ++i)
         position[i+1] = (uint8_t)((uint64_t)angle >> (8u*i));
-    ReceiveCAN2(ACT_TEST_MG_FEEDBACK_ID, status1);
-    ReceiveCAN2(ACT_TEST_MG_FEEDBACK_ID, status2);
-    ReceiveCAN2(ACT_TEST_MG_FEEDBACK_ID, position);
+    ReceiveCAN3(ACT_TEST_MG_FEEDBACK_ID, status1);
+    ReceiveCAN3(ACT_TEST_MG_FEEDBACK_ID, status2);
+    ReceiveCAN3(ACT_TEST_MG_FEEDBACK_ID, position);
 }
 
 static int16_t FrictionCommand(unsigned side)
@@ -473,7 +503,7 @@ static void ClearShoot(void)
     now_ms += ACT_TEST_MG_PERIOD_MS;
     ControlTick();
     const uint8_t stop_ack[8] = {0x81};
-    ReceiveCAN2(ACT_TEST_MG_FEEDBACK_ID, stop_ack);
+    ReceiveCAN3(ACT_TEST_MG_FEEDBACK_ID, stop_ack);
     ReceiveFriction(0, 0, 0);
     ReceiveLoader(false);
     const Shoot_Ctrl_Cmd_s clear = {.clear_fault = true};
@@ -484,7 +514,7 @@ static void ClearShoot(void)
 
 static void RunLoader(const Shoot_Ctrl_Cmd_s *command, unsigned expected_code)
 {
-    CapturedCAN *loader = Captured(&hfdcan2, 0x140u + ACT_TEST_MG_ID);
+    CapturedCAN *loader = Captured(&hfdcan3, 0x140u + ACT_TEST_MG_ID);
     const unsigned initial_controls = loader->controls;
     bool running = MGReadStatus(now_ms).enabled;
     ShootSetCommand(command);
@@ -535,7 +565,7 @@ static void TestShoot(void)
     command.loader_mode = LOAD_SPEED;
     command.loader_speed_rad_s = ACT_TEST_MG_SPEED;
     RunLoader(&command, 0xA2);
-    CapturedCAN *loader = Captured(&hfdcan2, 0x140u + ACT_TEST_MG_ID);
+    CapturedCAN *loader = Captured(&hfdcan3, 0x140u + ACT_TEST_MG_ID);
     assert(loader->enables && loader->controls);
     assert((loader->last_control[2] | (unsigned)loader->last_control[3] << 8) ==
            (unsigned)(ACT_TEST_MG_CURRENT_LIMIT/ACT_TEST_MG_CURRENT_SCALE));

@@ -52,7 +52,7 @@ typedef struct
     MotorDeviceType type;
     uint16_t device_id;
     uint16_t feedback_id;
-    uint8_t bus; // 物理总线1/2/3，节点数字相同不跨总线冲突。
+    uint8_t bus; // 物理总线1/2/3（CAN1/2/3），同一节点数字在不同总线不冲突。
     bool configured; // 身份ID可用，不表示完整机械/PID参数或输出授权。
     bool isolated; // 对应主动应用尚未完整接入时为真。
     bool online; // 最近帧未超调用方期限，不代表设备已使能/无故障。

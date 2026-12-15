@@ -25,6 +25,7 @@ static bool fail_transmit;
 static uint8_t last_tx[8];
 static uint8_t last_control[8];
 static MotorFeedback published;
+static uint8_t expected_bus = 3u, published_bus;
 
 uint32_t HAL_GetTick(void) { return clock_ms; }
 uint32_t __get_PRIMASK(void) { return irq_mask; }
@@ -59,7 +60,8 @@ uint8_t CANTransmit(CANInstance *motor, float timeout)
 
 void MotorManagerPublish(uint8_t bus, uint16_t id, const MotorFeedback *feedback)
 {
-    assert(bus == 2u && id == instance.rx_id);
+    assert(bus == expected_bus && id == instance.rx_id);
+    published_bus = bus;
     published = *feedback;
 }
 
@@ -84,6 +86,7 @@ static void Reset(void)
     memset((void *)mc02_can_diagnostics, 0, sizeof(mc02_can_diagnostics));
     assert(MGInit(&mg_test_config));
     assert(transmit_count == 0u && registration_count == 1u);
+    assert(instance.can_handle == &hfdcan3);
     assert(instance.tx_id == 0x147u && instance.rx_id == 0x147u);
 }
 
@@ -182,12 +185,32 @@ static void Configuration(void)
     config.max_output_position_rad = -1.0f;
     assert(MGInit(&config));
     assert(!MGSetPosition(0.0f, 0u));
+    const uint32_t registrations = registration_count;
+    config = mg_test_config;
+    config.can_handle = &hfdcan1; // Chassis bus is not an actuator MG bus.
+    assert(!MGInit(&config) && registration_count == registrations);
+    config.can_handle = NULL;
+    assert(!MGInit(&config) && registration_count == registrations);
+}
+
+static void BusHandleMapping(void)
+{
+    MGConfig config = mg_test_config;
+    config.can_handle = &hfdcan2;
+    config.output_enabled = false;
+    memset((void *)mc02_can_diagnostics, 0, sizeof(mc02_can_diagnostics));
+    registration_count = transmit_count = clock_ms = 0u;
+    expected_bus = 2u;
+    assert(MGInit(&config) && instance.can_handle == &hfdcan2);
+    Receive(mg_test_on, 0u);
+    assert(published_bus == 2u);
+    expected_bus = 3u;
 }
 
 static void ReadOnlyDiagnostics(void)
 {
     MGConfig config = {
-        .can_handle = &hfdcan2, .device_id = 7u, .protocol_version = 240u,
+        .can_handle = &hfdcan3, .device_id = 7u, .protocol_version = 240u,
         .output_enabled = false, .control_period_ms = 2u,
         .feedback_timeout_ms = 40u, .command_timeout_ms = 100u,
     };
@@ -435,9 +458,19 @@ static void Interlocks(void)
 
     Reset();
     StartSpeed();
-    mc02_can_diagnostics[1].bus_off_events = 1u; // Recovery before this task must still stop motion.
+    mc02_can_diagnostics[1].bus_off_events = 1u; // CAN2 event must not affect the CAN3 MG.
+    Step(8u, true);
+    assert(!(MGReadStatus(8u).faults & MG_FAULT_BUS));
+    mc02_can_diagnostics[2].bus_off_events = 1u; // CAN3 event must still stop motion.
     Step(9u, true);
     assert((MGReadStatus(9u).faults & MG_FAULT_BUS) && last_tx[0] == 0x81u);
+    Receive(mg_test_stop_ack, 9u);
+    mc02_can_diagnostics[2].bus_off = 1u;
+    assert(!MGClearFault()); // CAN3 bus-off blocks local clear.
+    mc02_can_diagnostics[2].bus_off = 0u;
+    mc02_can_diagnostics[1].bus_off = 1u;
+    assert(MGClearFault()); // CAN2 bus-off does not block the CAN3 MG.
+    mc02_can_diagnostics[1].bus_off = 0u;
 
     Reset();
     StartSpeed();
@@ -478,6 +511,7 @@ int main(void)
 {
     ProtocolVersions();
     Configuration();
+    BusHandleMapping();
     ReadOnlyDiagnostics();
     ControlAndStop();
     PositionRangeGate();

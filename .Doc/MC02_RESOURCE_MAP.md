@@ -1,7 +1,7 @@
 <!-- @file MC02_RESOURCE_MAP.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # MC02 硬件资源与 BSP
 
@@ -12,8 +12,8 @@ Copyright (c) 2026 Richaelma.
 | 接口 | MCU 引脚 | 用途与当前配置 |
 | --- | --- | --- |
 | CAN1 | RX PD0、TX PD1 | 四只底盘 M3508 P19 / P630，1 Mbit/s 经典 CAN |
-| CAN2 | RX PB5、TX PB6 | 两只无减速箱 M3508 / P630 与 MG4005E-i10，接收诊断 |
-| CAN3 | RX PD12、TX PD13 | 两只 J4310-2EC，接收诊断 |
+| CAN2 | RX PB5、TX PB6 | 两只无减速箱 M3508 / P630 与 Pitch J4310-2EC（ESC_ID 0x01） |
+| CAN3 | RX PD12、TX PD13 | Yaw J4310-2EC（ESC_ID 0x02）与 MG4005E-i10 |
 | USART1 | PA9、PA10 | 裁判系统，115200、8N1 |
 | USART2 | PD5、PD6、DE PD4 | P4 RS485 备用，921600、8N1、硬件高有效 DE |
 | USART3 | PD8、PD9、DE PB14 | P5 RS485 备用，921600、8N1、硬件高有效 DE |
@@ -49,7 +49,7 @@ BMI088、MC02 和 NUC 位于云台层，安装旋转和机械零位通过标定�
 
 最高结束位置为共享 RAM 的第 8512 字节，低于 10240 字节上限。各路分区互不重叠。HAL 的 `MessageRAMOffset` 单位为 32 位字，计算已按本仓库 HAL 的地址推导实现核对。 [ST FDCAN 应用说明](https://www.st.com/content/st_com/en/technical-documents/an5348-introduction-to-fdcan-peripherals-for-stm32-mcus-stmicroelectronics_asset/chunk-002-topic-an5348-implementation-can-fd.html)
 
-CAN BSP 使用固定 16 个设备实例，重复总线 / RX ID、容量超限与 HAL 注册失败返回 `NULL`。各路实际过滤器容量取自 HAL 配置，错误计数可观察 `mc02_can_diagnostics[0..2]`。接收中断排空 FIFO，以 64 字节临时缓存承接 HAL 数据，再验证经典 CAN 长度。
+冻结句柄在 `config/board_config.h`：Yaw 与 Pitch 分开定义独立 CAN 句柄，MG 绑定 CAN3。CAN BSP 使用固定 16 个设备实例，同一物理总线重复 RX ID、容量超限与 HAL 注册失败返回 `NULL`；不同总线可使用相同 RX ID。各路实际过滤器容量取自 HAL 配置，错误计数可观察 `mc02_can_diagnostics[0..2]`。接收中断排空 FIFO，以 64 字节临时缓存承接 HAL 数据，再验证经典 CAN 长度。
 
 10 ms 的 `CANServiceTask()` 采样错误计数，在 bus-off 事件后发起控制器恢复。`bus_off_events` 保留历史事件，底盘故障由安全服务锁存。控制器恢复后仍需人工停止、回中与重新使能。
 

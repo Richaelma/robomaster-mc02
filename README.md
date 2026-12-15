@@ -32,8 +32,9 @@ GHOST-MANTA 单 MC02 整车电控工程，基于湖南大学 RoboMaster 跃鹿 M
 |---|---|---|
 | CAN1 | 4 × M3508 + P630 | 四轮全向底盘，轮端使用已确认的原装P19传动 |
 | CAN2 | 2 × M3508 + P630 | 左右摩擦轮，当前设计为无减速箱转子直驱 |
-| CAN2 | MG4005E-i10 双编码器CAN版 | 拨弹机构 |
-| CAN3 | 2 × J4310-2EC | Yaw、Pitch云台 |
+| CAN2 | J4310-2EC（ESC_ID 0x01） | Pitch云台 |
+| CAN3 | J4310-2EC（ESC_ID 0x02） | Yaw云台 |
+| CAN3 | MG4005E-i10 双编码器CAN版 | 拨弹机构 |
 | SPI2 | BMI088 | 云台刚体的角速度、加速度和温度 |
 | TIM3 CH4 | BMI088加热器 | 标定确认后才允许温控 |
 | USB CDC | NUC | 姿态、诊断和基础字节收发 |
@@ -51,8 +52,9 @@ flowchart LR
   end
   MC <-->|CAN1，经既定滑环连接| BASE[四轮 M3508 + P630]
   MC <-->|CAN2| FR[左右摩擦轮 P630]
-  MC <-->|CAN2| MG[MG4005E-i10]
-  MC <-->|CAN3| GIM[Yaw / Pitch J4310]
+  MC <-->|CAN2| PITCH[Pitch J4310-2EC]
+  MC <-->|CAN3| YAW[Yaw J4310-2EC]
+  MC <-->|CAN3| MG[MG4005E-i10]
 ```
 
 冻结句柄见 [board_config.h](config/board_config.h)，引脚、DMA、IRQ、Message RAM及缓存约定见 [MC02_RESOURCE_MAP](.Doc/MC02_RESOURCE_MAP.md)。D-cache保持关闭，两路受控24 V输出默认低电平。
@@ -131,7 +133,7 @@ basic_framework_mc02/
       → RobotCMDInit()：所选人工输入、底盘命令发布与反馈订阅
       → RefereeInit()：USART1接收注册
       → ChassisInit()：按配置选择受保护驱动、只收或禁用
-      → MotorFeedbackInit()：固定设备身份检查、可选CAN2/CAN3只收注册
+      → MotorFeedbackInit()：固定设备身份检查、可选CAN2/CAN3只收注册（CAN2摩擦轮/Pitch，CAN3 Yaw/MG）
       → GimbalInit() → ShootInit()：确认配置后注册主动设备，保持停止
       → 检查注册/系统故障；失败时恢复中断并返回
       → OSTaskInit()：创建INS、Motor、Robot、Safety、Telemetry
@@ -181,11 +183,12 @@ flowchart TD
 | 总线 | 初始化位置 | 接收/解析 | 控制及发送 |
 |---|---|---|---|
 | CAN1 | `ChassisInit → DJIMotorInitP630Wheel` | `DecodeDJIMotor`，反馈ID为 `0x200+ID` | 全向轮目标 → MCU速度PID → `0x200`四轮电流组帧 |
-| CAN2 P630 | `ShootInit → InitFriction → DJIMotorInitP630Speed` | 同P630解析，各自发布左右槽位 | 两路独立转速PID，ID1..4用 `0x200`，ID5..8用 `0x1FF` |
-| CAN2 MG | `ShootInit → MGInit`（通信参数有效即登记，运动参数完整才允许输出） | `Receive → LKMGFeedbackDecodeVersion` | `MGTask`只读轮询或主动88/A2/A4/81，版本显式236或240，双编码器独立字段未公开 |
-| CAN3 | `GimbalInit → DMMotorInit` | `DecodeDMFeedback → DmFeedbackDecode`，RX=MST_ID | `DMMotorControl`，TX=ESC_ID，FC/FD及MIT帧 |
+| CAN2 P630 | `ShootInit → InitFriction → DJIMotorInitP630Speed` | 同P630解析，各自发布左右槽位 | 两路独立转速PID，ID1..4用 `0x200`，ID5..8用 `0x1FF`；与Pitch共享CAN2 |
+| CAN2 Pitch | `GimbalInit → DMMotorInit` | `DecodeDMFeedback → DmFeedbackDecode`，RX=MST_ID（待读回） | `DMMotorControl`，TX=ESC_ID 0x01，FC/FD及MIT帧 |
+| CAN3 Yaw | `GimbalInit → DMMotorInit` | `DecodeDMFeedback → DmFeedbackDecode`，RX=MST_ID（待读回） | `DMMotorControl`，TX=ESC_ID 0x02，FC/FD及MIT帧 |
+| CAN3 MG | `ShootInit → MGInit`（通信参数有效即登记，运动参数完整才允许输出） | `Receive → LKMGFeedbackDecodeVersion` | `MGTask`只读轮询或主动88/A2/A4/81，版本显式236或240，双编码器独立字段未公开 |
 
-`CANRegister()`登记BSP实例、回调和硬件过滤器，MotorManager则是静态九槽反馈表，二者职责不同。只收构建由 `MotorFeedbackInit()` 或底盘只收入口登记，不参与主动控制。P630、MG和J4310的帧布局各异，不能直接替换解码器。字节说明、版本差异及参考来源见 [MOTOR_CONTROL_CHAIN](.Doc/MOTOR_CONTROL_CHAIN.md) 与 [MG_PROTOCOL_RESEARCH](.Doc/MG_PROTOCOL_RESEARCH.md)。
+`CANRegister()`登记BSP实例、回调和硬件过滤器，MotorManager则是静态九槽反馈表，二者职责不同。只收构建由 `MotorFeedbackInit()` 或底盘只收入口登记，不参与主动控制；`MC02_CAN2_FEEDBACK_ONLY` 覆盖摩擦轮与Pitch，`MC02_CAN3_FEEDBACK_ONLY` 覆盖Yaw与MG。同一总线重复RX ID由BSP拒绝，不同总线相同RX ID互不干扰。P630、MG和J4310的帧布局各异，不能直接替换解码器。字节说明、版本差异及参考来源见 [MOTOR_CONTROL_CHAIN](.Doc/MOTOR_CONTROL_CHAIN.md) 与 [MG_PROTOCOL_RESEARCH](.Doc/MG_PROTOCOL_RESEARCH.md)。
 
 ## 8. 六个控制对象的电机架构
 
@@ -197,8 +200,8 @@ flowchart TD
 | 左摩擦轮 | `ShootInit → ShootTask → DJIMotorSetRef/Enable/Stop → DJIMotorControl` | 左路RPM目标乘6转deg/s，独立速度PID和槽位停机 |
 | 右摩擦轮 | 同左路，使用独立实例、方向、增益和限幅 | 共享组帧也不会因单路停机清掉另一路槽位 |
 | MG拨弹 | `MGInit → ShootTask → MGSetSpeed/SetPosition → MGTask` | MCU换算输出轴目标并执行保护，MG内部执行速度/位置闭环；只填ID/版本先只读查询 |
-| Yaw J4310 | `DMMotorInit → GimbalTask → DMMotorSetMITCommand → DMMotorControl` | MCU角度环和速度环输出电机输出轴扭矩，MIT的kp/kd为0 |
-| Pitch J4310 | 同Yaw，独立Master ID、PID、方向、零点和限位 | 与Yaw成批提交参考，关键轴故障时两轴停止 |
+| Yaw J4310 | `DMMotorInit(CAN3) → GimbalTask → DMMotorSetMITCommand → DMMotorControl` | MCU角度环和速度环输出电机输出轴扭矩，MIT的kp/kd为0 |
+| Pitch J4310 | `DMMotorInit(CAN2)`，同Yaw，独立Master ID、PID、方向、零点和限位 | 与Yaw成批提交参考，关键轴故障时两轴停止 |
 
 以上路径均有代码和离线覆盖。真正的控制效果仍等待电机协议/内部限制读回、机械标定和实车验证。MG 的 0x92/R 是电机侧角推导的输出轴坐标，不能等同于辅助编码器独立测量；0x90/0x94 仅作只读原始诊断。逐电机初始化、接收、反馈、打包和BSP函数矩阵见 [完整调用链](.Doc/MOTOR_CONTROL_CHAIN.md)。
 
@@ -255,7 +258,7 @@ joint_rate_ref = angle_PID + rate_feedforward - dot(omega_base_est, joint_axis)
 
 ## 12. MotorManager 和 MessageCenter
 
-[motor_manager.h](modules/motor/motor_manager.h) 定义静态九槽设备表 `mc02_motors`，设备身份由配置编译生成。驱动通过 `CANRegister()` 登记收发实例，接收回调通过 `MotorManagerPublish(bus, feedback_id, &feedback)` 更新对应槽位；没有额外的动态MotorManager注册函数。
+[motor_manager.h](modules/motor/motor_manager.h) 定义静态九槽设备表 `mc02_motors`，设备身份由配置编译生成：四轮=CAN1、摩擦轮/Pitch=CAN2、Yaw/MG=CAN3。驱动通过 `CANRegister()` 登记收发实例，接收回调通过 `MotorManagerPublish(bus, feedback_id, &feedback)` 更新对应槽位；总线号由驱动实际绑定的CAN句柄确定，没有额外的动态MotorManager注册函数。
 
 `configured`表示身份字段有效，不代表已获输出授权；`isolated`表示当前主动应用未完整接入；`online`只表示最近收到帧。`capabilities`是协议能力，`feedback.valid`才表示当前快照中哪些物理量可解释。`MotorManagerRead(device, now, timeout)`返回副本，过期时清返回副本的有效位。读取或发布整份结构时，MCU调用方按接口约定屏蔽中断，时间与数据要在同一短临界区采样。
 
@@ -291,7 +294,7 @@ ChassisTask ：SubGetMessage(sub, &command)
 
 ## 14. Safety 和 Diagnostics
 
-[Safety](modules/safety/safety.h) 分开处理系统严重故障与底盘四轮联锁。严重故障包括注册、任务创建、内存、栈、断言和关键任务心跳超时，正常清除方式是复位；底盘轮故障由在线人工停止回中解除。CAN2摩擦轮逐槽保护，MG/DM在各自驱动锁存故障，由停止状态的显式请求清本地锁存。
+[Safety](modules/safety/safety.h) 分开处理系统严重故障与底盘四轮联锁。严重故障包括注册、任务创建、内存、栈、断言和关键任务心跳超时，正常清除方式是复位；底盘轮故障由在线人工停止回中解除。CAN2摩擦轮逐槽保护，MG/DM在各自驱动按所属总线锁存故障，由停止状态的显式请求清本地锁存。
 
 `CANServiceTask()`在Safety任务查询错误计数并恢复bus-off，恢复前取消旧待发请求；恢复总线不会自动恢复运动。`MotorEmergencyStop()`覆盖P630零电流、MG81和DM FD，watchdog/fatal均调用此入口。
 
@@ -345,7 +348,7 @@ make RTT=1 BUILD_DIR=build/rtt
 make BUILD_DIR=build/dbus EXTRA_DEFS="-DMC02_OPERATOR_USE_VTM=0"
 ```
 
-**所有使用 `tests/fixtures/` 的镜像都含合成身份或参数，不能直接用于实车。** 独立只收台架说明见 [bench/j4310/README](bench/j4310/README.md)；MG 最小台架（默认只读，运动模式需显式参数）见 [bench/mg4005/README](bench/mg4005/README.md)。本轮 MG 重构已通过 29 项主机配置/协议检查及相应 ARM 构建，协议研究和实物步骤见 [MG协议研究](.Doc/MG_PROTOCOL_RESEARCH.md)。
+**所有使用 `tests/fixtures/` 的镜像都含合成身份或参数，不能直接用于实车。** 独立只收台架说明见 [bench/j4310/README](bench/j4310/README.md)；MG 最小台架（默认只读，运动模式需显式参数）见 [bench/mg4005/README](bench/mg4005/README.md)。本轮 CAN 拓扑调整后仍通过 29 项主机配置/协议检查及相应 ARM 构建，协议研究和实物步骤见 [MG协议研究](.Doc/MG_PROTOCOL_RESEARCH.md)。
 
 ## 18. 后续开发指南
 

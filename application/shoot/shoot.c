@@ -70,14 +70,14 @@ static void InitFriction(void)
 }
 
 /**
- * @brief 登记双摩擦轮与单MG，发布完整配置掩码。
+ * @brief 登记双摩擦轮（CAN2）与单MG（CAN3），发布完整配置掩码。
  * @note RobotInit调用一次；MGInit登记成功不等于允许输出，还检查MGStatus.configured。
  */
 void ShootInit(void)
 {
     InitFriction();
-#if !MC02_CAN2_FEEDBACK_ONLY
-    if (MC02_MG_CAN_ID != 0u &&
+#if !MC02_CAN3_FEEDBACK_ONLY
+    if (MC02_CAN3_BITRATE_CONFIRMED && MC02_MG_CAN_ID != 0u &&
         (MC02_MG_PROTOCOL_VERSION == 236u || MC02_MG_PROTOCOL_VERSION == 240u))
     {
         const MGConfig config = {

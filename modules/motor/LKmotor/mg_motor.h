@@ -4,6 +4,7 @@
  * @details
  * 电机内部自带电流/速度/位置闭环，MCU 只做输出轴目标换算、任务调度、反馈读取和联锁。
  * 应用坐标为输出轴 rad、rad/s；方向/减速比/零点由本车台架确认后写在 config/motor_config.h。
+ * 总线句柄由配置指定（实车 CAN3），诊断和反馈发布按句柄映射物理总线，不硬编码CAN2。
  * 只读诊断（output_enabled=false 或运动参数未填完整）只发查询帧，不发送 0x88/0x80/0x81/A2/A4。
  * 位置反馈来自 0x92 电机侧多圈角除以减速比，不代表独立的减速机辅助编码器实时读数。
  * @copyright Copyright (c) 2026 Richaelma.
@@ -19,7 +20,7 @@
 
 typedef struct
 {
-    FDCAN_HandleTypeDef *can_handle; // 冻结为 CAN2 (&hfdcan2)。
+    FDCAN_HandleTypeDef *can_handle; // 配置绑定的CAN2/CAN3句柄；实车MG绑定CAN3 (&hfdcan3)。
     uint16_t device_id;              // 节点 ID；V2.36 为 1..32，V2.40 为 1..63，0 未配置。
     uint16_t feedback_id;            // 0 表示默认 0x140+ID；V2.40 的 0x180+ID 需显式填写。
     uint16_t protocol_version;       // 0 未配置；必须显式填 236 或 240，禁止按回包猜测。
@@ -82,7 +83,7 @@ typedef struct
     uint8_t last_rx[8];          // 最近一次接收帧。
 } MGStatus;
 
-/* 初始化只登记 CAN2 接收，不发送任何帧。返回登记是否成功；输出许可另看 configured。 */
+/* 初始化只登记配置总线接收，不发送任何帧。返回登记是否成功；输出许可另看 configured。 */
 bool MGInit(const MGConfig *config);
 /* 显式请求 0x88 开启并等待真实 0x9A ON；不改变运动目标。 */
 bool MGEnable(uint32_t now_ms);

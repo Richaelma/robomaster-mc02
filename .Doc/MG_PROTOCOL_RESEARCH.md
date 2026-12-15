@@ -111,7 +111,7 @@ V2.40 故障位表：0x001 欠压、0x002 过压、0x004 驱动器温度、0x008
 | 文件 | 职责 |
 |---|---|
 | `modules/motor/LKmotor/lk_feedback.h/.c` | 纯协议解析：显式 V236/V240 的 `0x9A/0x9C/0x90/0x92/0x94` 与 A1..A8 控制回复字段，按类别记录帧数/时间戳；无全局状态、无旧被动猜测接口 |
-| `modules/motor/LKmotor/mg_motor.h/.c` | 单实例 CAN2 驱动：初始化登记、只读诊断轮询、使能/停止/失能、速度/位置目标、输出轴换算、反馈发布、联锁与本地故障 |
+| `modules/motor/LKmotor/mg_motor.h/.c` | 单实例 CAN 驱动（实车绑定CAN3，由配置句柄映射物理总线与诊断索引）：初始化登记、只读诊断轮询、使能/停止/失能、速度/位置目标、输出轴换算、反馈发布、联锁与本地故障 |
 | `config/motor_config.h` | 所有 MG 实物参数集中配置；默认 0 = TODO 未配置；无冗余 CONFIRMED 宏 |
 | `application/shoot/shoot.c` | `ShootInit` 注册 MG（通信参数有效即登记；运动参数完整才计入主动掩码）；`ShootTask` 下发速度/位置/停止/清本地故障并回传状态 |
 | `modules/motor/motor_task.c` | Motor 任务 1 ms 无条件调用 `MGTask`（未登记为空操作）；急停调用 `MGStop` + `MGTask(...,false)`；过收模式 `MotorFeedbackInit` 注册只读 MG |
@@ -121,11 +121,11 @@ V2.40 故障位表：0x001 欠压、0x002 过压、0x004 驱动器温度、0x008
 
 ### 5.2 状态机与只读/运动分离
 
-- `MGInit` 只登记 CAN2 接收，**不发送任何帧**。校验冻结总线 `&hfdcan2`、显式协议版本 236/240、节点范围、默认/显式回复 ID、控制周期与超时关系。运动参数不完整时 `configured=false`，仍可登记为只读诊断。
+- `MGInit` 只登记配置句柄对应总线（实车 CAN3）接收，**不发送任何帧**。校验句柄属于CAN2/CAN3并映射物理总线与诊断索引、显式协议版本 236/240、节点范围、默认/显式回复 ID、控制周期与超时关系。运动参数不完整时 `configured=false`，仍可登记为只读诊断。
 - **只读诊断**：`output_enabled=false` 或运动参数不完整时，`MGTask` 只轮询 `0x9A/0x9C/0x92/0x94/0x90(修正/原始)`；V2.40 可用 `MGReadParameter` 排入只读参数查询。绝不发送 `0x88/0x80/0x81/0xA2/0xA4`。因此只填 `MC02_MG_CAN_ID` 和 `MC02_MG_PROTOCOL_VERSION`（及必要时的 `MC02_MG_FEEDBACK_ID`）即可先核对通信、版本和反馈。
 - **运动输出**：运动参数全部有效（方向 ±1、减速比 >0、电流比例/限流 >0 且换算合法、最大输出速度 >0、零点有限、时序合法）且 `output_enabled=true` 才进入主动模式。`MGSetSpeed/MGSetPosition` 设置输出轴目标并请求启动；`MGTask` 先确保 `0x9A/0x9C` 在线、位置模式还需 `0x92` 有效，再发送 `0x88` 并在 `0x9A` 上确认真实 ON 后才按控制周期发送 `0xA2/0xA4`。
 - **停止与失能**：普通 `MGStop` 发送 `0x81` 零扭矩停止并重试到真实回包，保留设备角度参考，不清圈数；`MGDisable` 显式发送 `0x80`；`MGClearFault` 只清本地锁存（要求停止/失能且回包在线、设备无故障、总线未 bus-off），不发送 `0x9B`、不写设备参数。
-- **故障与联锁**：运动/启动中检测 Safety 禁止、CAN2 bus-off 或 bus-off 事件、命令超时、真实设备故障、反馈超时/失联、位置模式位置反馈失效、设备掉 ON，锁存本地故障并转为停止。反馈/命令期限取自 `MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS/COMMAND_TIMEOUT_MS`，控制周期 `MC02_MG_CONTROL_PERIOD_MS`。
+- **故障与联锁**：运动/启动中检测 Safety 禁止、所属总线（实车CAN3）bus-off 或 bus-off 事件、命令超时、真实设备故障、反馈超时/失联、位置模式位置反馈失效、设备掉 ON，锁存本地故障并转为停止。反馈/命令期限取自 `MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS/COMMAND_TIMEOUT_MS`，控制周期 `MC02_MG_CONTROL_PERIOD_MS`。
 - **并发与 Ozone**：CAN 接收在 ISR，发布到 `MotorManager`；状态/目标/停止共享字段用短临界区保护；`MGStatus` 包含当前/目标速度位置、反馈有效位、原始各类反馈、最近收发 8 字节帧、收发计数和时间戳，配合 `mc02_motors[MOTOR_LOADER]` 可在 Ozone 直接观察。
 
 ### 5.3 输出轴坐标换算（与实车方向/零点绑定）
@@ -162,7 +162,7 @@ RobotInit → ShootInit → MGInit(&config) → CANRegister(rx=feedback_id)
 RobotTask(5 ms) → ShootTask → MGSetSpeed/MGSetPosition/MGStop/MGClearFault
 MotorControlTask(1 ms) → MGTask(HAL_GetTick(), SafetySystemReady())
 MotorEmergencyStop → MGStop(); MGTask(HAL_GetTick(), false)
-CAN2 RX ISR → Receive → LKMGFeedbackDecodeVersion → MotorManagerPublish(2, rx_id, &feedback)
+CAN3 RX ISR → Receive → LKMGFeedbackDecodeVersion → MotorManagerPublish(3, rx_id, &feedback)
 Ozone / 调试器 → MGReadStatus(now) / mc02_motors[MOTOR_LOADER] / MGStatus
 ```
 
@@ -189,7 +189,7 @@ Ozone / 调试器 → MGReadStatus(now) / mc02_motors[MOTOR_LOADER] / MGStatus
 ## 8. 仍需实物确认 / 尚未解决
 
 1. 实物铭牌、硬件版本和固件版本（`0xE040/E041/E042`）、实际协议是 V2.36 还是 V2.40；本地资料目录需补放正确 MG 手册与 V2.40 PDF。
-2. 实际回复 ID / `differentAckId`、帧格式（标准/扩展）、波特率与 Cube FDCAN2 一致。
+2. 实际回复 ID / `differentAckId`、帧格式（标准/扩展）、波特率与 Cube FDCAN3 一致。
 3. `0x00A4` 电流比例及 `0x00A2/0x008C` 限流与实测电流的对应关系；厂商文档存在 33A/16.5A 两种描述。
 4. 方向、实际减速比（`0x00BE/BF`）、机械零点、输出轴机械行程、位置模式内部 `maxTorque/maxSpeed/maxAngle`。
 5. 两个物理编码器的独立实时映射、`moduleEncoderNum` 枚举、`encoderRelateValue16` 量化公式，以及内部是否/如何做运行期双编码器融合和齿隙补偿；当前资料不足，驱动保持 `0x92/R` 输出轴坐标，`0x90/0x94` 仅原始诊断，不实现猜测算法。

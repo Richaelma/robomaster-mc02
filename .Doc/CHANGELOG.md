@@ -3,6 +3,13 @@ Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
 @last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
+# 2026-12-15 CAN 总线拓扑调整
+
+- 冻结最终 CAN 分配：CAN1 四轮；CAN2 摩擦轮与 Pitch J4310-2EC（ESC_ID 0x01）；CAN3 Yaw J4310-2EC（ESC_ID 0x02）与 MG4005E-i10。Master ID 保持未配置，不擅自读改电机内部参数。
+- `config/board_config.h` 拆分 Yaw/Pitch 独立句柄并清理 `MC02_GIMBAL_CAN_HANDLE`；`config/motor_config.h` 冻结 ESC_ID 默认值并重排 CAN2/CAN3 只收校验（CAN2=摩擦轮+Pitch，CAN3=Yaw+MG）。
+- DM/MG 驱动、MotorManager 设备表、MotorFeedbackInit 与 Gimbal/Shoot 应用全部按实际绑定句柄映射物理总线、MotorManager槽位和 bus-off 诊断索引；保持经典CAN时序、参数与安全联锁不变。
+- 主机回归覆盖 Yaw/CAN3、Pitch/CAN2、MG/CAN3 注册与反馈槽位、跨总线相同 RX ID 隔离、同总线重复拒绝、分总线 bus-off 锁存及只收模式无主动发送；离线 29 项与 ARM 各配置构建结果见交付记录。
+
 # 2026-12-12 GHOST-MANTA V1.0
 
 本轮 `codex/motor-control-chain` 在平台基线上补齐CAN2摩擦轮独立速度控制、MG V236/V240主动控制与CAN3 J4310 MIT控制，接入Shoot/Gimbal、INS姿态和基座角速度补偿，保持默认禁止输出。完整调用链、协议依据、测试和待实物项见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。以下为此前平台阶段记录。

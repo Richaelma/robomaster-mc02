@@ -70,7 +70,7 @@ NUC 串口入口可连接虚拟串口对的另一端，TCP 入口需客户端使
 
 ## MG4005E-i10 CAN：当前驱动
 
-当前路径为 `ShootInit → MGInit → MGTask`（或独立台架 `bench/mg4005`）。`MGInit` 只登记 CAN2 接收；显式选择 V236/V240 和实际 AckID，只填节点 ID/协议版本时进入只读轮询（`0x9A/0x9C/0x92/0x94/0x90` 与 V2.40 `0x40` 只读参数），不发送 `0x88/0x80/0x81/0xA2/0xA4`。完整运动参数填写后才允许速度/位置输出。详细字段、双编码器结论和测试见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。
+当前路径为 `ShootInit → MGInit → MGTask`（或独立台架 `bench/mg4005`）。`MGInit` 只登记配置句柄对应总线（实车 CAN3）接收；显式选择 V236/V240 和实际 AckID，只填节点 ID/协议版本时进入只读轮询（`0x9A/0x9C/0x92/0x94/0x90` 与 V2.40 `0x40` 只读参数），不发送 `0x88/0x80/0x81/0xA2/0xA4`。完整运动参数填写后才允许速度/位置输出。详细字段、双编码器结论和测试见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。
 
 | 命令/字段 | 解析与物理意义 |
 | --- | --- |

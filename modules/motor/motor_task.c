@@ -2,8 +2,8 @@
  * @file motor_task.c
  * @brief 只收设备登记、统一Motor更新与跨协议急停。
  * @details
- * RobotInit登记可选只收设备；Motor任务1 ms调用主动驱动，Safety 10 ms更新表的在线状态。
- * CAN2/CAN3主动输出由各PROFILE确认门选择；Emergency覆盖全部已接入主动设备。
+ * RobotInit登记可选只收设备（CAN2摩擦轮/Pitch，CAN3 Yaw/MG）；Motor任务1 ms调用主动驱动，
+ * Safety 10 ms更新表的在线状态。CAN2/CAN3主动输出由各PROFILE确认门选择；Emergency覆盖全部已接入主动设备。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
  * @last_modified 2026-12-15
@@ -22,7 +22,7 @@
 static DJIMotorInstance *friction_feedback[2];
 #endif
 
-#if MC02_CAN3_FEEDBACK_ONLY
+#if MC02_CAN2_FEEDBACK_ONLY || MC02_CAN3_FEEDBACK_ONLY
 static const DmFeedbackConfig dm_config[2] = {
     {MC02_YAW_MASTER_ID, MC02_YAW_CAN_ID, MC02_YAW_POSITION_LIMIT_RAD,
      MC02_YAW_VELOCITY_LIMIT_RAD_S, MC02_YAW_TORQUE_LIMIT_NM},
@@ -31,9 +31,20 @@ static const DmFeedbackConfig dm_config[2] = {
 };
 static uint32_t dm_rejected[2], dm_ambiguous[2];
 
+static uint8_t CANBusNumber(const FDCAN_HandleTypeDef *handle)
+{
+    if (handle == &hcan1)
+        return 1u;
+    if (handle == &hcan2)
+        return 2u;
+    if (handle == &hcan3)
+        return 3u;
+    return 0u;
+}
+
 /**
- * @brief 只收模式解码两轴J4310候选帧并发布通用反馈。
- * @note CAN ISR调用；量程未知时仅标记温度/故障有效，不使能电机。
+ * @brief 只收模式解码J4310候选帧并按实际句柄发布通用反馈。
+ * @note 所属总线CAN ISR调用；量程未知时仅标记温度/故障有效，不使能电机。
  */
 static void ReceiveDMFeedback(CANInstance *can)
 {
@@ -62,14 +73,18 @@ static void ReceiveDMFeedback(CANInstance *can)
         feedback.velocity_rad_s = sample.velocity_rad_s;
         feedback.torque_nm = sample.torque_nm;
     }
+    const uint8_t bus = CANBusNumber(can->can_handle);
+    if (bus == 0u)
+        return;
     memcpy(feedback.raw, can->rx_buff, sizeof(feedback.raw));
-    MotorManagerPublish(3, can->rx_id, &feedback);
+    MotorManagerPublish(bus, can->rx_id, &feedback);
 }
 #endif
 
 /**
  * @brief 检查静态设备身份，按只收开关登记CAN2/CAN3过滤器。
- * @note RobotInit调用一次；主动应用自行登记，配置互斥避免同一反馈ID重复注册。
+ * @note RobotInit调用一次；CAN2登记摩擦轮与Pitch，CAN3登记Yaw与MG。
+ * 主动应用自行登记，配置互斥避免同一反馈ID重复注册。
  */
 void MotorFeedbackInit(void)
 {
@@ -89,6 +104,20 @@ void MotorFeedbackInit(void)
         if (friction_feedback[i] == NULL)
             SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
     }
+    CAN_Init_Config_s pitch = {
+        .can_handle = MC02_PITCH_CAN_HANDLE, .rx_id = dm_config[1].master_id,
+        .can_module_callback = ReceiveDMFeedback, .id = (void *)&dm_config[1],
+    };
+    if (CANRegister(&pitch) == NULL)
+        SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
+#endif
+#if MC02_CAN3_FEEDBACK_ONLY
+    CAN_Init_Config_s yaw = {
+        .can_handle = MC02_YAW_CAN_HANDLE, .rx_id = dm_config[0].master_id,
+        .can_module_callback = ReceiveDMFeedback, .id = (void *)&dm_config[0],
+    };
+    if (CANRegister(&yaw) == NULL)
+        SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
     const MGConfig mg = {
         .can_handle = MC02_MG_CAN_HANDLE, .device_id = MC02_MG_CAN_ID,
         .feedback_id = MC02_MG_FEEDBACK_ID, .protocol_version = MC02_MG_PROTOCOL_VERSION,
@@ -102,17 +131,6 @@ void MotorFeedbackInit(void)
     };
     if (!MGInit(&mg))
         SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
-#endif
-#if MC02_CAN3_FEEDBACK_ONLY
-    for (unsigned i = 0; i < 2; ++i)
-    {
-        CAN_Init_Config_s config = {
-            .can_handle = MC02_GIMBAL_CAN_HANDLE, .rx_id = dm_config[i].master_id,
-            .can_module_callback = ReceiveDMFeedback, .id = (void *)&dm_config[i],
-        };
-        if (CANRegister(&config) == NULL)
-            SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
-    }
 #endif
 }
 

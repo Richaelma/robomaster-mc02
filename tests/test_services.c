@@ -29,7 +29,12 @@ int main(void)
     assert(!SafetyUpdateChassis(15, false, true, true));
 
     assert(MotorManagerConfigValid());
+    assert(mc02_motors[MOTOR_LOADER].bus == 3 && mc02_motors[MOTOR_YAW].bus == 3 &&
+           mc02_motors[MOTOR_PITCH].bus == 2);
+    assert(mc02_motors[MOTOR_YAW].device_id == 0x02 && mc02_motors[MOTOR_PITCH].device_id == 0x01);
+    assert(mc02_motors[MOTOR_YAW].feedback_id == 0 && mc02_motors[MOTOR_PITCH].feedback_id == 0);
     assert(!mc02_motors[MOTOR_YAW].configured && mc02_motors[MOTOR_YAW].isolated);
+    assert(!mc02_motors[MOTOR_PITCH].configured && !mc02_motors[MOTOR_LOADER].configured);
     mc02_motors[MOTOR_WHEEL_LF].configured = true;
     mc02_motors[MOTOR_WHEEL_LF].device_id = 1;
     mc02_motors[MOTOR_WHEEL_LF].feedback_id = 0x201;

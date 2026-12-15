@@ -1,6 +1,6 @@
 /**
  * @file mg_motor.c
- * @brief MG4005E-i10 单实例 CAN2 驱动：反馈解析、启停、速度/位置目标与联锁。
+ * @brief MG4005E-i10 单实例 CAN 驱动：反馈解析、启停、速度/位置目标与联锁。
  * @details
  * 协议依据：LK CAN 协议 V2.36（本地 20260326142653f.pdf）与 V2.40（20261207174955f.pdf）。
  * 职责划分：MG 内部完成电流/速度/位置闭环；MCU 只下发输出轴目标、轮询反馈并执行保护。
@@ -28,6 +28,7 @@
 static MGConfig cfg;
 static MGStatus state;
 static CANInstance *can;
+static uint8_t bus_number; // 物理CAN总线1..3，由配置句柄确定；诊断索引为bus_number-1。
 static float target;
 static uint32_t command_ms, mode_since_ms, start_ms, last_step_ms;
 static uint32_t run_ms, run_status_frames, bus_off_events;
@@ -71,6 +72,22 @@ static bool Fresh(uint32_t frames, uint32_t timestamp, uint32_t now)
 static bool MotorOn(const LKMGFeedback *raw)
 {
     return raw->status1.motor_state == (cfg.protocol_version == 240u ? 3u : 0u);
+}
+
+static int BusNumber(const FDCAN_HandleTypeDef *handle)
+{
+    if (handle == &hcan1)
+        return 1;
+    if (handle == &hcan2)
+        return 2;
+    if (handle == &hcan3)
+        return 3;
+    return 0;
+}
+
+static volatile CANBusDiagnostics *DeviceDiagnostics(void)
+{
+    return &mc02_can_diagnostics[bus_number - 1u];
 }
 
 /**
@@ -148,8 +165,8 @@ MGStatus MGReadStatus(uint32_t now_ms)
 }
 
 /**
- * @brief CAN2 接收回调：解析状态、控制回复、启停确认与 V2.40 只读参数回复。
- * @note ISR 上下文；不阻塞，不执行协议猜测；接受反馈后发布到 MotorManager。
+ * @brief 所属总线接收回调：解析状态、控制回复、启停确认与 V2.40 只读参数回复。
+ * @note ISR 上下文；不阻塞，不执行协议猜测；接受反馈后按实际总线发布到 MotorManager。
  */
 static void Receive(CANInstance *instance)
 {
@@ -200,7 +217,7 @@ static void Receive(CANInstance *instance)
     memcpy(state.feedback.raw, data, sizeof(state.feedback.raw));
     state.feedback.timestamp_ms = now;
     state.feedback = Feedback(&state.raw, now);
-    MotorManagerPublish(2u, (uint16_t)instance->rx_id, &state.feedback);
+    MotorManagerPublish(bus_number, (uint16_t)instance->rx_id, &state.feedback);
 }
 
 static bool Configured(void)
@@ -232,14 +249,15 @@ static bool TimingValid(void)
 }
 
 /**
- * @brief 初始化单实例 CAN2 收发，不发送任何帧。
- * @note 只校验总线、显式协议版本、节点/回复 ID 与时序；物理运动参数不完整时进入只读轮询。
+ * @brief 初始化单实例 CAN 收发，不发送任何帧。
+ * @note 只校验已配置句柄映射的CAN2/CAN3、显式协议版本、节点/回复 ID 与时序；物理运动参数不完整时进入只读轮询。
  */
 bool MGInit(const MGConfig *config)
 {
     cfg = *config;
     state = (MGStatus){.mode = MG_STOPPED};
     can = NULL;
+    bus_number = 0u;
     target = 0.0f;
     command_ms = mode_since_ms = start_ms = last_step_ms = 0u;
     run_ms = run_status_frames = 0u;
@@ -252,7 +270,8 @@ bool MGInit(const MGConfig *config)
     parameter_type = 0u;
     parameter_ms = 0u;
 
-    if (cfg.can_handle != &hfdcan2 ||
+    const int bus = BusNumber(cfg.can_handle);
+    if ((bus != 2 && bus != 3) ||
         (cfg.protocol_version != 236u && cfg.protocol_version != 240u) ||
         cfg.device_id == 0u || cfg.device_id > (cfg.protocol_version == 240u ? 63u : 32u) ||
         !TimingValid())
@@ -270,12 +289,16 @@ bool MGInit(const MGConfig *config)
         .can_module_callback = Receive,
         .id = &state,
     };
+    bus_number = (uint8_t)bus;
     can = CANRegister(&init);
     if (can == NULL)
+    {
+        bus_number = 0u;
         return false;
+    }
     state.configured = Configured();
     state.read_only = !state.configured;
-    bus_off_events = mc02_can_diagnostics[1].bus_off_events;
+    bus_off_events = DeviceDiagnostics()->bus_off_events;
     return true;
 }
 
@@ -384,7 +407,7 @@ bool MGClearFault(void)
         current.mode == MG_SPEED || current.mode == MG_POSITION ||
         current.stop_pending || !current.online ||
         current.raw.status1.fault_flags != 0u ||
-        mc02_can_diagnostics[1].bus_off)
+        DeviceDiagnostics()->bus_off)
     {
         __set_PRIMASK(mask);
         return false;
@@ -582,8 +605,8 @@ void MGTask(uint32_t now_ms, bool output_allowed)
     {
         if (!output_allowed)
             faults |= MG_FAULT_SAFETY;
-        if (mc02_can_diagnostics[1].bus_off ||
-            mc02_can_diagnostics[1].bus_off_events != bus_off_events)
+        if (DeviceDiagnostics()->bus_off ||
+            DeviceDiagnostics()->bus_off_events != bus_off_events)
             faults |= MG_FAULT_BUS;
         if ((uint32_t)(now_ms - command_ms) >= cfg.command_timeout_ms)
             faults |= MG_FAULT_COMMAND;
@@ -603,8 +626,8 @@ void MGTask(uint32_t now_ms, bool output_allowed)
     {
         if (!output_allowed)
             faults |= MG_FAULT_SAFETY;
-        if (mc02_can_diagnostics[1].bus_off ||
-            mc02_can_diagnostics[1].bus_off_events != bus_off_events)
+        if (DeviceDiagnostics()->bus_off ||
+            DeviceDiagnostics()->bus_off_events != bus_off_events)
             faults |= MG_FAULT_BUS;
         if (current.raw.status1.frames != 0u && current.raw.status1.fault_flags != 0u)
             faults |= MG_FAULT_MOTOR;
@@ -615,7 +638,7 @@ void MGTask(uint32_t now_ms, bool output_allowed)
         Fault(faults);
         abort = true;
     }
-    bus_off_events = mc02_can_diagnostics[1].bus_off_events;
+    bus_off_events = DeviceDiagnostics()->bus_off_events;
     const uint8_t pending_stop = stop_code;
     __set_PRIMASK(check_mask);
 

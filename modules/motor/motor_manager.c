@@ -3,6 +3,7 @@
  * @brief 静态九槽电机身份表与统一反馈发布。
  * @details
  * 配置编译生成身份，驱动在CAN回调中发布SI字段、原始帧和接收时间。
+ * 设备总线按最终拓扑固定：MG/Yaw=CAN3，Pitch=CAN2，摩擦轮=CAN2，四轮=CAN1。
  * 本表不分配驱动实例、不执行PID、不授权运动；完整输出许可由应用与驱动判断。
  * @copyright Copyright (c) 2026 Richaelma.
  * @last_modified_by Richaelma
@@ -24,7 +25,7 @@ MotorDeviceStatus mc02_motors[MOTOR_DEVICE_COUNT] = {
     [MOTOR_WHEEL_RB] = P630_DEVICE(MC02_WHEEL_RB_ID, 1, !MC02_CHASSIS_PROFILE_CONFIRMED),
     [MOTOR_FRICTION_LEFT] = P630_DEVICE(MC02_FRICTION_LEFT_ID, 2, true),
     [MOTOR_FRICTION_RIGHT] = P630_DEVICE(MC02_FRICTION_RIGHT_ID, 2, true),
-    [MOTOR_LOADER] = {.type = MOTOR_MG4005, .bus = 2, .device_id = MC02_MG_CAN_ID,
+    [MOTOR_LOADER] = {.type = MOTOR_MG4005, .bus = 3, .device_id = MC02_MG_CAN_ID,
         .feedback_id = MC02_MG_FEEDBACK_ID ? MC02_MG_FEEDBACK_ID : 0x140u + MC02_MG_CAN_ID,
         .configured = MC02_MG_CAN_ID >= 1 && MC02_MG_CAN_ID <= (MC02_MG_PROTOCOL_VERSION == 240 ? 63 : 32) &&
             (MC02_MG_FEEDBACK_ID == 0u ||
@@ -39,7 +40,7 @@ MotorDeviceStatus mc02_motors[MOTOR_DEVICE_COUNT] = {
                       MC02_YAW_MASTER_ID >= 1 && MC02_YAW_MASTER_ID <= 2047, .isolated = true,
         .capabilities = MOTOR_VALID_POSITION | MOTOR_VALID_VELOCITY | MOTOR_VALID_TORQUE |
                         MOTOR_VALID_TEMPERATURE | MOTOR_VALID_FAULT},
-    [MOTOR_PITCH] = {.type = MOTOR_J4310, .bus = 3, .device_id = MC02_PITCH_CAN_ID,
+    [MOTOR_PITCH] = {.type = MOTOR_J4310, .bus = 2, .device_id = MC02_PITCH_CAN_ID,
         .feedback_id = MC02_PITCH_MASTER_ID,
         .configured = MC02_PITCH_CAN_ID >= 1 && MC02_PITCH_CAN_ID <= 2047 &&
                       MC02_PITCH_MASTER_ID >= 1 && MC02_PITCH_MASTER_ID <= 2047, .isolated = true,

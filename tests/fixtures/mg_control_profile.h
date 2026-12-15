@@ -11,7 +11,7 @@
 
 // Synthetic protocol and control fixtures only; none are robot calibration values.
 static const MGConfig mg_test_config = {
-    .can_handle = &hfdcan2, .device_id = 7u, .feedback_id = 0x147u,
+    .can_handle = &hfdcan3, .device_id = 7u, .feedback_id = 0x147u,
     .protocol_version = 240u, .output_enabled = true, .direction = -1,
     .reduction_ratio = 10.0f, .current_a_per_lsb = 0.01f,
     .current_limit_a = 2.0f, .max_output_speed_rad_s = 1.0f,

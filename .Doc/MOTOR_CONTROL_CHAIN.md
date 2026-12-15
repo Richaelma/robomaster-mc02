@@ -5,7 +5,7 @@ Copyright (c) 2026 Richaelma.
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # MC02 整车电机控制链路与联调记录
 
-日期：2026-12-12。开发分支 `codex/motor-control-chain`，从已完成平台基线 `bb525af` 增量开发。本文记录 CAN2/CAN3 主动控制的代码、配置入口与实际验证结果，供填参和联调使用。未烧录、上电驱动或操作实物。
+日期：2026-12-12，2026-12-15 按最终拓扑更新。当前分支 `feat/can-topology-split`，从基线 `bb525af` 增量开发。本文记录 CAN2/CAN3 主动控制的代码、配置入口与实际验证结果，供填参和联调使用。最终拓扑为 CAN2=摩擦轮+Pitch（ESC_ID 0x01），CAN3=Yaw（ESC_ID 0x02）+MG；未烧录、上电驱动或操作实物。
 
 ## 1. 各电机完成情况
 
@@ -16,9 +16,9 @@ Copyright (c) 2026 Richaelma.
 | CAN1 四轮 M3508/P630 | 保留 `ChassisInit` | 保留 P630 RPM、电流、温度、故障；位置须编码器确认 | 保留四轮电流组帧 | 全向运动学＋原速度 PID，四轮联锁 | `ChassisTask`，原人工底盘入口 |
 | CAN2 左摩擦轮 | 已实现，独立配置 | 已实现 P630 反馈 | 已实现对应分组/槽位 | MCU 速度 PID，独立目标与停止 | `ShootTask` |
 | CAN2 右摩擦轮 | 已实现，独立配置 | 已实现 P630 反馈 | 已实现对应分组/槽位 | MCU 速度 PID，独立目标与停止 | `ShootTask` |
-| CAN2 MG4005E-i10 | 已实现，显式选择 V236/V240；仅填 ID/版本即可只读登记 | 已实现状态、电流、速度、0x92 多圈角及 0x90/0x94 原始诊断；独立双编码器实时字段未公开 | 只读模式仅查询；运动参数完整后实现 0x88、0x81、0xA2、0xA4（位置模式先等新鲜 0x92） | 电机内部速度/位置环，MCU 换算及保护 | `ShootTask`速度/位置/停止；`bench/mg4005`台架 |
+| CAN3 MG4005E-i10 | 已实现，显式选择 V236/V240；仅填 ID/版本即可只读登记 | 已实现状态、电流、速度、0x92 多圈角及 0x90/0x94 原始诊断；独立双编码器实时字段未公开 | 只读模式仅查询；运动参数完整且CAN3波特率确认后实现 0x88、0x81、0xA2、0xA4（位置模式先等新鲜 0x92） | 电机内部速度/位置环，MCU 换算及保护 | `ShootTask`速度/位置/停止；`bench/mg4005`台架 |
 | CAN3 Yaw J4310 | 已实现，初始化不发帧 | 已实现 16/12/12 反馈、状态、双温度与原始帧 | 已实现 MIT、FC 使能、FD 停止 | MCU 角度/角速度串级 PID，MIT 纯扭矩输出 | `GimbalTask` |
-| CAN3 Pitch J4310 | 已实现，初始化不发帧 | 同 Yaw，独立 Master ID | 同 Yaw，独立实例 | 同 Yaw，独立 PID/零点/限位 | `GimbalTask` |
+| CAN2 Pitch J4310 | 已实现，ESC_ID 0x01，初始化不发帧 | 同 Yaw，独立 Master ID（待读回） | 同 Yaw，独立实例；TX/RX走CAN2 | 同 Yaw，独立 PID/零点/限位 | `GimbalTask` |
 
 MG 已确认硬件是电机端 18 位主编码器＋减速机端 14 位辅助编码器；V2.40 公开 0x20 主副编码器对齐和关联参数，但没有可靠依据确认两端独立实时位置的 CAN 字段。`0x92/R` 是电机侧角度换算得到的输出轴坐标，不是独立辅助编码器测量；`0x90/0x94` 仅作原始诊断，不实现猜测性融合。
 
@@ -26,7 +26,7 @@ MG 已确认硬件是电机端 18 位主编码器＋减速机端 14 位辅助编
 
 ### 共用任务及 CAN 入口
 
-`application/robot.c:RobotInit()` 顺序调用 `ChassisInit()`、`MotorFeedbackInit()`、`GimbalInit()`、`ShootInit()`。主动应用直接注册自己的设备；只收诊断配置与对应主动配置互斥，避免重复注册同一反馈 ID。
+`application/robot.c:RobotInit()` 顺序调用 `ChassisInit()`、`MotorFeedbackInit()`、`GimbalInit()`、`ShootInit()`。主动应用直接注册自己的设备；只收诊断配置与对应主动配置互斥，避免重复注册同一反馈 ID。`MC02_CAN2_FEEDBACK_ONLY` 登记摩擦轮与Pitch，`MC02_CAN3_FEEDBACK_ONLY` 登记Yaw与MG。
 
 | 周期 | 实际入口 | 本次处理 |
 |---|---|---|
@@ -74,13 +74,13 @@ HAL_FDCAN_RxFifo0Callback / HAL_FDCAN_RxFifo1Callback
 
 P630 按已阅读固件确认 `0x200+ID` 反馈、8192 格角度、转子机械 RPM、电流比例 20/16384 A、有符号温度和 Byte7 故障。左右轮共享组帧时，停止一轮只清该槽位；四轮底盘的整组联锁仍保留。发送组失败会锁存受该组影响的故障。
 
-### CAN2 MG4005E-i10
+### CAN3 MG4005E-i10
 
 | 环节 | 文件与实际函数 |
 |---|---|
-| 初始化 | `shoot.c:ShootInit → modules/motor/LKmotor/mg_motor.c:MGInit → CANRegister`，只收注册，无自动使能；只填节点 ID/协议版本即登记只读，运动参数完整才置 configured |
+| 初始化 | `shoot.c:ShootInit → modules/motor/LKmotor/mg_motor.c:MGInit → CANRegister`，绑定CAN3，只收注册，无自动使能；只填节点 ID/协议版本即登记只读，运动参数完整才置 configured |
 | 接收解析 | `mg_motor.c:Receive → lk_feedback.c:LKMGFeedbackDecodeVersion`，显式区分 V236/V240；`Feedback` 只发布仍新鲜且物理意义明确的字段，0x90/0x94 只保留原始诊断 |
-| 设备管理 | `MotorManagerPublish(2, feedback_id, ...)`；应用使用 `MGReadStatus` 读取状态、目标/实际值、原始反馈、有效位和锁存故障 |
+| 设备管理 | `MotorManagerPublish(3, feedback_id, ...)`（总线号由MG配置句柄映射）；应用使用 `MGReadStatus` 读取状态、目标/实际值、原始反馈、有效位和锁存故障 |
 | 应用控制 | `ShootSetCommand → ShootTask → MGSetSpeed / MGSetPosition / MGStop`；`MGEnable/MGDisable` 供台架显式使能/失能 |
 | 控制/打包 | `MotorControlTask → MGTask`：只读模式只轮询 0x9A/0x9C/0x92/0x94/0x90 与 V2.40 只读参数；运动模式先确认在线和位置新鲜，再发 0x88 并用真实 0x9A ON 确认，按方向/减速比换算 A2/A4，轮询 0x9A/0x92 |
 | 实际发送 | `MGTask → Send/Command → CANTransmit`；请求 ID 为 0x140+ID，回复 ID 默认 0x140+ID，V2.40 可显式 0x180+ID；只读模式不发送 0x88/0x80/0x81/A2/A4 |
@@ -89,16 +89,16 @@ P630 按已阅读固件确认 `0x200+ID` 反馈、8192 格角度、转子机械 
 
 普通停止使用 0x81，保留角度参考；显式 `MGDisable()` 才使用可能清圈数的 0x80。A4 没有逐帧电流上限，必须确认内部限流与机械范围并设置有效 MIN<MAX 后才允许位置控制；位置模式先等新鲜 0x92。`MGReadParameter()` 仅在停止/只读时排队白名单只读查询，不自动改配置、写 ROM、清错或校零。
 
-### CAN3 Yaw/Pitch J4310
+### CAN3 Yaw / CAN2 Pitch J4310
 
 | 环节 | 文件与实际函数 |
 |---|---|
-| 初始化 | `application/gimbal/gimbal.c:GimbalInit → modules/motor/DMmotor/dmmotor.c:DMMotorInit → CANRegister`，固定两实例，无线程/动态分配，无TX |
+| 初始化 | `application/gimbal/gimbal.c:GimbalInit → modules/motor/DMmotor/dmmotor.c:DMMotorInit → CANRegister`，固定两实例，Yaw绑定CAN3、Pitch绑定CAN2，无线程/动态分配，无TX；两路波特率确认后才登记 |
 | 接收解析 | `dmmotor.c:DecodeDMFeedback → dm_feedback.c:DmFeedbackDecode`，保留寄存器回包歧义判断、原始帧、状态及时间戳 |
-| 设备管理 | `MotorManagerPublish(3, master_id, ...)`；`DMMotorReadStatus` 返回反馈、在线状态及本地故障 |
+| 设备管理 | `MotorManagerPublish(bus, master_id, ...)`（Yaw=3、Pitch=2，按各实例配置句柄映射）；`DMMotorReadStatus` 返回反馈、在线状态及本地故障 |
 | 应用控制 | `GimbalSetCommand → GimbalTask`；读取电机与 `INSReadSnapshot`；`PIDCalculateWithDt` 生成输出轴扭矩 |
 | 控制/打包 | `GimbalTask → DMMotorSetMITCommand`；`MotorControlTask → DMMotorControl → ControlMotor → PackMIT` |
-| 实际发送 | TX=ESC_ID、RX=MST_ID；先 FF×7+FC，收到其后新鲜 status=1 才发正常 MIT；停止 FF×7+FD，经 `CANTransmit` 发到 CAN3 |
+| 实际发送 | TX=ESC_ID、RX=MST_ID；先 FF×7+FC，收到其后新鲜 status=1 才发正常 MIT；停止 FF×7+FD，经 `CANTransmit` 分别发到 Yaw CAN3 / Pitch CAN2 |
 
 J4310 厂家 V1.1/V1.2 手册明确支持 MIT。正常命令为 P16/V12/Kp12/Kd12/T12；反馈为 P16/V12/T12、状态和两温度。P/V/T 使用实机读回量程，不能把手册示例、额定扭矩或峰值机械扭矩直接填作 TMAX。当前 Gimbal 使用 `kp=kd=0` 的 MIT 纯扭矩，MCU 自己闭环；驱动保留真实 MIT 参数接口，Kp/Kd 仅按协议范围验证。若调用者使用内置 PD，其总输出仍取决于已确认的电机内部限流，FF 限幅不能代替该限流。
 
@@ -148,7 +148,7 @@ torque_ref = direction * rate_PID(error = joint_rate_ref - measured_joint_rate)
 | `MC02_CHASSIS_SPEED_KP/KI/KD`、`*_INTEGRAL_LIMIT`、`*_OUTPUT_LIMIT` | 输入转子 deg/s，输出电流原始计数；积分按时间定义 | |
 | `MC02_OPERATOR_MAX_LINEAR_MM_S`、`MC02_OPERATOR_MAX_YAW_RAD_S` | 原人工底盘 mm/s、rad/s | |
 | 带载轮半径、轮位、`MC02_WHEEL_GEAR_RATIO` | 核对既有几何；mm、度、转子/轮轴比 | |
-| `MC02_CAN2_BITRATE_CONFIRMED`、`MC02_CAN3_BITRATE_CONFIRMED` | 各设备实测波特率匹配冻结总线；确认位，无量纲 | |
+| `MC02_CAN2_BITRATE_CONFIRMED`、`MC02_CAN3_BITRATE_CONFIRMED` | CAN2（摩擦轮/Pitch）与CAN3（Yaw/MG）实测波特率匹配冻结总线；确认位，无量纲 | |
 | `MC02_FRICTION_LEFT_ID`、`MC02_FRICTION_RIGHT_ID` | P630 节点 ID，无量纲 | |
 | `MC02_FRICTION_DIRECTIONS` | 左/右应用转速到电机方向，±1 | |
 | `MC02_FRICTION_MAX_RPM` | 左/右无额外减速摩擦轮的转子 RPM 上限 | |
@@ -161,7 +161,7 @@ torque_ref = direction * rate_PID(error = joint_rate_ref - measured_joint_rate)
 | `MC02_MG_MAX_OUTPUT_SPEED_RAD_S` | 输出轴速度上限 rad/s | |
 | `MC02_MG_OUTPUT_ZERO_RAD` | 输出轴坐标中的机械零点 rad | |
 | `MC02_MG_MIN_OUTPUT_POSITION_RAD`、`MC02_MG_MAX_OUTPUT_POSITION_RAD` | 输出轴机械范围 rad；下限必须小于上限才允许 A4 | |
-| `MC02_YAW_CAN_ID/MASTER_ID`、`MC02_PITCH_CAN_ID/MASTER_ID` | 两台 ESC_ID、MST_ID，无量纲；Master ID各自唯一，控制ID低8位不能冲突 | |
+| `MC02_YAW_CAN_ID/MASTER_ID`、`MC02_PITCH_CAN_ID/MASTER_ID` | ESC_ID 已冻结：Yaw=0x02(CAN3)、Pitch=0x01(CAN2)；Master ID待读回，同总线须唯一且不能与同总线其它反馈帧冲突 | |
 | `MC02_YAW_POSITION_LIMIT_RAD`、`MC02_PITCH_POSITION_LIMIT_RAD` | 实际 PMAX 对称协议量程 rad | |
 | `MC02_YAW_VELOCITY_LIMIT_RAD_S`、`MC02_PITCH_VELOCITY_LIMIT_RAD_S` | 实际 VMAX 协议量程 rad/s | |
 | `MC02_YAW_TORQUE_LIMIT_NM`、`MC02_PITCH_TORQUE_LIMIT_NM` | 实际 TMAX 协议量程 Nm；名称虽含LIMIT，不是应用允许扭矩 | |
@@ -199,7 +199,7 @@ torque_ref = direction * rate_PID(error = joint_rate_ref - measured_joint_rate)
 | 厂家 `LK-demo-MCF302CB-CAN` | `Core/Src/main.c`、Read me、主控HEX与上位机包目录 | 用户代码仅供参考、未见明确移植授权；只研究。其HEX是F302主控例程，不是匹配的MG电机固件 |
 | `aliahumanoid/alia-humanoid-core`，`ee45d5ba60fb3b6c421f90be96142f4a21918e0e` | `LKM_Motor.cpp/.h`、`motor_can_bench.py` | GPLv3；仅协议研究，多型号默认值不作为本车物理映射 |
 
-J4310第12页文字称节点ID取低8位，但反馈字节表和第14页调试界面只有低4位ID，高4位为状态。因此接收仍依赖唯一Master ID，低4位只作候选验证，并保留寄存器回复歧义统计。
+同一物理总线上的J4310设备ID低8位与Master ID仍去重，跨总线相同ID不视为冲突。J4310第12页文字称节点ID取低8位，但反馈字节表和第14页调试界面只有低4位ID，高4位为状态。因此接收仍依赖唯一Master ID，低4位只作候选验证，并保留寄存器回复歧义统计。
 
 ## 5. 编译与测试记录
 
@@ -207,10 +207,10 @@ J4310第12页文字称节点ID取低8位，但反馈字节表和第14页调试�
 
 | 验证命令/配置 | 结果 | 说明 |
 |---|---|---|
-| `python tests/run_offline_tests.py` | 29种原生可执行配置及协议工具检查通过 | 本轮 MG 重构后更新；旧被动 MG 测试已合并到 `test_mg_control`，未运行可选SPVision源码测试 |
-| `mingw32-make -s -j8 all diagnostic chassis-feedback synthetic reference-check actuators-synthetic` | 全部通过（2026-12-15 复核） | 默认、诊断、CAN1只收、底盘合成、参考对象、九电机合成；另新增只读 MG 台架镜像构建 |
-| `mingw32-make BENCH=mg4005 ...` | 通过 | 独立只读 MG 台架镜像，无未定义符号；见 `bench/mg4005/README.md` |
-| `mingw32-make BUILD_DIR=build/passive EXTRA_DEFS="-include tests/fixtures/passive_motors_profile.h"` | 通过 | CAN2/CAN3显式版本只收注册，无运动发送入口 |
+| `python tests/run_offline_tests.py` | 29种原生可执行配置及协议工具检查通过 | 2026-12-15 拓扑调整后复核；覆盖新CAN2/CAN3设备归属、跨总线RX ID隔离、分总线bus-off与只收无主动发送 |
+| `mingw32-make -s -j8 all diagnostic chassis-feedback synthetic reference-check actuators-synthetic` | 全部通过（2026-12-15 复核） | 默认、诊断、CAN1只收、底盘合成、参考对象、九电机合成；另通过只读 MG 台架与CAN2/CAN3只收构建 |
+| `mingw32-make BENCH=mg4005 ...` | 通过 | 独立只读 MG 台架镜像已改为CAN3（PD12/PD13），无未定义符号；见 `bench/mg4005/README.md` |
+| `mingw32-make BUILD_DIR=build/passive EXTRA_DEFS="-include tests/fixtures/passive_motors_profile.h"` | 通过 | CAN2只收摩擦轮+Pitch、CAN3只收Yaw+MG；跨总线相同RX ID合成用例；无运动发送入口 |
 | `mingw32-make BUILD_DIR=build/dbus EXTRA_DEFS="-DMC02_OPERATOR_USE_VTM=0"` | 通过 | 保留DBUS人工底盘构建 |
 | `mingw32-make RTT=1 BUILD_DIR=build/rtt` | 通过 | 保留RTT日志构建 |
 | `mingw32-make BENCH=j4310 EXTRA_DEFS="-include tests/fixtures/j4310_bench_profile.h"` | 通过 | 保留独立J4310只收台架 |
@@ -225,11 +225,11 @@ P630新增测试覆盖独立目标/槽位停止、1..4与5..8分组、速度反�
 
 | 镜像 | Flash，B | AXI RAM布局，B |
 |---|---:|---:|
-| 默认 / diagnostic | 103240 | 97008 |
-| chassis-feedback | 105048 | 103024 |
-| synthetic | 107992 | 103088 |
-| actuators-synthetic，九电机 | 115264 | 103504 |
-| CAN2/CAN3只收 | 107512 | 103024 |
+| 默认 / diagnostic | 105704 | 97104 |
+| chassis-feedback | 107568 | 103088 |
+| synthetic | 110504 | 103184 |
+| actuators-synthetic，九电机 | 116648 | 103568 |
+| CAN2/CAN3只收 | 110360 | 103088 |
 | DBUS | 103640 | 97136 |
 | RTT | 105240 | 97008 |
 | 独立J4310只收 | 7672 | 41296 |

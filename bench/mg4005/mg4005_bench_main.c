@@ -1,6 +1,6 @@
 /**
  * @file mg4005_bench_main.c
- * @brief MG4005E-i10 独立 CAN2 台架验证入口（只读诊断与可选空载运动测试）。
+ * @brief MG4005E-i10 独立 CAN3 台架验证入口（只读诊断与可选空载运动测试）。
  * @details
  * 独立 BENCH=mg4005 镜像，不链接整车入口或比赛任务。默认 MODE=0 只读轮询
  * 0x9A/0x9C/0x92/0x94/0x90 与 V2.40 白名单参数，不发送 0x88/0x80/0x81/0xA2/0xA4。
@@ -52,7 +52,7 @@
 #define MC02_MG_BENCH_TARGET_POSITION_RAD 0.0f
 #endif
 
-enum { CAN2_INDEX = 1 };
+enum { CAN3_INDEX = 2 };
 enum { BENCH_READ_ONLY = 0u, BENCH_SPEED = 1u, BENCH_POSITION = 2u, BENCH_STOP_DISABLE = 3u };
 enum
 {
@@ -82,7 +82,8 @@ typedef struct
 /* 在 Ozone 的 Watch 窗口直接观察该结构。 */
 volatile MGBenchDiagnostics MG_Bench;
 
-FDCAN_HandleTypeDef hfdcan2;
+FDCAN_HandleTypeDef hfdcan1, hfdcan2;
+FDCAN_HandleTypeDef hfdcan3;
 volatile CANBusDiagnostics mc02_can_diagnostics[DEVICE_CAN_CNT];
 
 static CANInstance instance;
@@ -91,52 +92,52 @@ static uint32_t bench_start_ms, last_command_ms, last_parameter_ms, phase_ms;
 static uint32_t stop_disable_phase;
 
 /* 24 MHz HSE 直出 FDCAN 时钟：24 MHz / (1 * (1 + 17 + 6)) = 1 Mbit/s，采样点 75%。 */
-static FDCAN_HandleTypeDef *const can = &hfdcan2;
+static FDCAN_HandleTypeDef *const can = &hfdcan3;
 
 static void ConfigureCanPins(void)
 {
-    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOD_CLK_ENABLE();
     GPIO_InitTypeDef pins = {
-        .Pin = GPIO_PIN_5 | GPIO_PIN_6, // PB5 FDCAN2_RX, PB6 FDCAN2_TX
+        .Pin = GPIO_PIN_12 | GPIO_PIN_13, // PD12 FDCAN3_RX, PD13 FDCAN3_TX
         .Mode = GPIO_MODE_AF_PP,
         .Pull = GPIO_NOPULL,
         .Speed = GPIO_SPEED_FREQ_LOW,
-        .Alternate = GPIO_AF9_FDCAN2,
+        .Alternate = GPIO_AF5_FDCAN3,
     };
-    HAL_GPIO_Init(GPIOB, &pins);
+    HAL_GPIO_Init(GPIOD, &pins);
 }
 
 static HAL_StatusTypeDef InitCan(void)
 {
     __HAL_RCC_FDCAN_CLK_ENABLE();
-    hfdcan2.Instance = FDCAN2;
-    hfdcan2.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
-    hfdcan2.Init.Mode = FDCAN_MODE_NORMAL;
-    hfdcan2.Init.AutoRetransmission = DISABLE;
-    hfdcan2.Init.TransmitPause = DISABLE;
-    hfdcan2.Init.ProtocolException = ENABLE;
-    hfdcan2.Init.NominalPrescaler = 1;
-    hfdcan2.Init.NominalSyncJumpWidth = 3;
-    hfdcan2.Init.NominalTimeSeg1 = 17;
-    hfdcan2.Init.NominalTimeSeg2 = 6;
-    hfdcan2.Init.DataPrescaler = 1;
-    hfdcan2.Init.DataSyncJumpWidth = 3;
-    hfdcan2.Init.DataTimeSeg1 = 17;
-    hfdcan2.Init.DataTimeSeg2 = 6;
-    hfdcan2.Init.MessageRAMOffset = 0;
-    hfdcan2.Init.StdFiltersNbr = 1;
-    hfdcan2.Init.ExtFiltersNbr = 0;
-    hfdcan2.Init.RxFifo0ElmtsNbr = 4;
-    hfdcan2.Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_8;
-    hfdcan2.Init.RxFifo1ElmtsNbr = 0;
-    hfdcan2.Init.RxFifo1ElmtSize = FDCAN_DATA_BYTES_8;
-    hfdcan2.Init.RxBuffersNbr = 0;
-    hfdcan2.Init.RxBufferSize = FDCAN_DATA_BYTES_8;
-    hfdcan2.Init.TxEventsNbr = 0;
-    hfdcan2.Init.TxBuffersNbr = 0;
-    hfdcan2.Init.TxFifoQueueElmtsNbr = 4;
-    hfdcan2.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
-    hfdcan2.Init.TxElmtSize = FDCAN_DATA_BYTES_8;
+    hfdcan3.Instance = FDCAN3;
+    hfdcan3.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
+    hfdcan3.Init.Mode = FDCAN_MODE_NORMAL;
+    hfdcan3.Init.AutoRetransmission = DISABLE;
+    hfdcan3.Init.TransmitPause = DISABLE;
+    hfdcan3.Init.ProtocolException = ENABLE;
+    hfdcan3.Init.NominalPrescaler = 1;
+    hfdcan3.Init.NominalSyncJumpWidth = 3;
+    hfdcan3.Init.NominalTimeSeg1 = 17;
+    hfdcan3.Init.NominalTimeSeg2 = 6;
+    hfdcan3.Init.DataPrescaler = 1;
+    hfdcan3.Init.DataSyncJumpWidth = 3;
+    hfdcan3.Init.DataTimeSeg1 = 17;
+    hfdcan3.Init.DataTimeSeg2 = 6;
+    hfdcan3.Init.MessageRAMOffset = 0;
+    hfdcan3.Init.StdFiltersNbr = 1;
+    hfdcan3.Init.ExtFiltersNbr = 0;
+    hfdcan3.Init.RxFifo0ElmtsNbr = 4;
+    hfdcan3.Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_8;
+    hfdcan3.Init.RxFifo1ElmtsNbr = 0;
+    hfdcan3.Init.RxFifo1ElmtSize = FDCAN_DATA_BYTES_8;
+    hfdcan3.Init.RxBuffersNbr = 0;
+    hfdcan3.Init.RxBufferSize = FDCAN_DATA_BYTES_8;
+    hfdcan3.Init.TxEventsNbr = 0;
+    hfdcan3.Init.TxBuffersNbr = 0;
+    hfdcan3.Init.TxFifoQueueElmtsNbr = 4;
+    hfdcan3.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+    hfdcan3.Init.TxElmtSize = FDCAN_DATA_BYTES_8;
     if (HAL_FDCAN_Init(can) != HAL_OK)
         return HAL_ERROR;
     FDCAN_FilterTypeDef filter = {
@@ -222,7 +223,7 @@ static void UpdateBusDiagnostics(void)
     FDCAN_ProtocolStatusTypeDef status;
     if (HAL_FDCAN_GetProtocolStatus(can, &status) != HAL_OK)
         return;
-    volatile CANBusDiagnostics *diag = &mc02_can_diagnostics[CAN2_INDEX];
+    volatile CANBusDiagnostics *diag = &mc02_can_diagnostics[CAN3_INDEX];
     if (status.BusOff && !diag->bus_off)
         ++diag->bus_off_events;
     diag->bus_off = status.BusOff ? 1u : 0u;
@@ -239,7 +240,7 @@ static const uint16_t bench_parameters[] = {
 static MGConfig BenchConfig(void)
 {
     MGConfig config = {
-        .can_handle = &hfdcan2,
+        .can_handle = &hfdcan3,
         .device_id = MC02_MG_BENCH_CAN_ID,
         .feedback_id = MC02_MG_BENCH_FEEDBACK_ID,
         .protocol_version = MC02_MG_BENCH_PROTOCOL_VERSION,

@@ -20,14 +20,14 @@ Copyright (c) 2026 Richaelma.
 | 底盘整体确认 | `MC02_CHASSIS_PROFILE_CONFIRMED` | 0 / 1 | 上述全部确认且低输出失联停车通过 |
 | P630 固件模式、ID、反馈频率、内部限流和控制超时 | 逐台电调；MC02 的 `*_TIMEOUT_MS` | ms、Hz、A | 原厂上位机读回及断线实测，MC02 默认反馈20 ms、参考30 ms独立联锁 |
 | P630 角度可信性 | `MC02_P630_ENCODER_CONFIRMED` | 0 / 1 | 实际有编码器模式、掉编码器后的反馈行为 |
-| 两只摩擦轮及 MG ID | `MC02_FRICTION_*_ID/MC02_MG_CAN_ID` | P630 1–8，MG 按协议版本 | 原厂读回；MG只填ID与协议版本即可先在 bench/mg4005 只读查询 |
-| CAN2/CAN3 波特率与协议 | `MC02_CAN{2,3}_BITRATE_CONFIRMED`、`MC02_MG_PROTOCOL_VERSION`、`MC02_J4310_PROTOCOL_CONFIRMED` | bit/s、0/236/240、0 / 1 | 与 Cube FDCAN 配置逐台比对；MG显式填236或240并读回固件版本，J4310确认MIT模式与内部限流 |
+| 两只摩擦轮及 MG ID | `MC02_FRICTION_*_ID/MC02_MG_CAN_ID` | P630 1–8（CAN2），MG按协议版本（CAN3） | 原厂读回；MG只填ID与协议版本即可先在 bench/mg4005 只读查询 |
+| CAN2/CAN3 波特率与协议 | `MC02_CAN{2,3}_BITRATE_CONFIRMED`、`MC02_MG_PROTOCOL_VERSION`、`MC02_J4310_PROTOCOL_CONFIRMED` | bit/s、0/236/240、0 / 1 | CAN2（摩擦轮+Pitch）与CAN3（Yaw+MG）分别与 Cube FDCAN 配置逐台比对；MG显式填236或240并读回固件版本，J4310确认MIT模式与内部限流 |
 | 摩擦轮方向、转速、电流和 PID | `MC02_FRICTION_DIRECTIONS/MAX_RPM/CURRENT_LIMITS/SPEED_PIDS/PROFILE_CONFIRMED` | ±1、RPM、原始计数、deg/s→计数 | 两只分别空载台架验证，禁止复制参考车增益 |
 | MG 固件协议、反馈地址、电流比例 | `MC02_MG_PROTOCOL_VERSION/FEEDBACK_ID/CURRENT_A_PER_LSB` | 0 / 236 / 240，11 bit，A/LSB | 上位机或 V240 只读参数 `0xE042/0x0002/0x00A4` 核对，不按型号猜量程；0x00A4 F32 为 A/LSB |
 | MG 方向、减速比、电流和速度上限 | `MC02_MG_DIRECTION/REDUCTION_RATIO/CURRENT_LIMIT_A/MAX_OUTPUT_SPEED_RAD_S` | ±1、比值、A、输出轴rad/s | 本车实测与厂家参数读回 |
 | MG 零位、行程和位置模式内部限流 | `MC02_MG_OUTPUT_ZERO_RAD/MIN_OUTPUT_POSITION_RAD/MAX_OUTPUT_POSITION_RAD` | 输出轴rad | 下限须小于上限才允许A4；A4依赖电机内部限流，先只读确认 `0x008C/8E/90`，不自动写寄存器 |
 | MG 双编码器诊断 | bench/mg4005 只读查询 `0x90/0x92/0x94`、`0x00BE/BF/C0/D9/DA/DB/CC` | 原始值、rad、计数 | 确认输出轴 `0x92/R` 方向/零点；独立两端实时原始角接口未公开，0x90/0x94仅作原始诊断 |
-| J4310 设备 ID、Master ID 与模式 | `MC02_{YAW,PITCH}_CAN_ID/MASTER_ID` | 11 bit，Master 各不相同 | 本机标签、原厂上位机读回，先只收核对 |
+| J4310 设备 ID、Master ID 与模式 | `MC02_{YAW,PITCH}_CAN_ID/MASTER_ID` | ESC_ID 已冻结：Yaw 0x02(CAN3)、Pitch 0x01(CAN2)；Master ID待读回 | 本机标签、原厂上位机读回；Master ID不得用ESC_ID代填，同总线须唯一，先只收核对 |
 | J4310 量程 | `MC02_{YAW,PITCH}_{POSITION_LIMIT_RAD,VELOCITY_LIMIT_RAD_S,TORQUE_LIMIT_NM}` | rad、rad/s、N·m | PMAX/VMAX/TMAX 实际读回 |
 | 云台方向、外传动、零位、限位与PID | `MC02_GIMBAL_DIRECTIONS/EXTERNAL_RATIOS/JOINT_ZEROS_RAD/MIN_ANGLES_RAD/MAX_ANGLES_RAD/MAX_SPEEDS_RAD_S/TORQUE_LIMITS_NM/POSITION_PIDS/VELOCITY_PIDS` | ±1、比值、rad、rad/s、输出轴Nm | 与 PMAX/VMAX 域一致；不重复计入电机内部减速 |
 | 云台串联顺序与安装轴向 | `MC02_GIMBAL_AXES_HOME/KINEMATICS_CONFIRMED/PROFILE_CONFIRMED` | 校正IMU刚体坐标中的单位正轴、0 / 1 | Yaw在前、Pitch在后，确认前禁用姿态模式 |
@@ -39,4 +39,4 @@ Copyright (c) 2026 Richaelma.
 | 电源 PCB、ADC 比例与供电功率 | `robot_config.h` 的受控电源状态及后续标定字段 | V、A、W、比例 | 最终 PCB 原理图、分流/分压实测，本版只提供 ADC 原始数值 |
 | 滑环线序、CAN 终端与电调失联停车 | 实物检查记录 | 线序、Ω、ms | 断电核线、转动时丢包/断线/复位试验 |
 
-CAN2/CAN3 监听开关不会授权电机使能或运动。主动控制另需对应 PROFILE、完整参数及显式周期命令。实物参数填写后先执行离线测试和相应构建，再按 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md) 开展联调。控制接口与状态见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。
+CAN2（摩擦轮+Pitch）与CAN3（Yaw+MG）监听开关不会授权电机使能或运动。主动控制另需对应 PROFILE、完整参数及显式周期命令。实物参数填写后先执行离线测试和相应构建，再按 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md) 开展联调。控制接口与状态见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。

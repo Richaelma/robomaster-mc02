@@ -1,5 +1,5 @@
-# Shoot 禁用骨架
+# Shoot 发射机构模块
 
-`ShootInit`、`ShootTask` 已由整车入口调用，`ShootReadFeedback` 提供隔离标志及CAN2三个设备的在线掩码。该模块不发送摩擦轮、拨弹或发射命令。
+`ShootInit`、`ShootTask` 已由整车入口调用。左右摩擦轮在 CAN2，MG4005E-i10 在 CAN3；默认配置不注册、不输出。`ShootReadFeedback` 提供隔离标志、在线与使能掩码、实际RPM、拨弹状态/位置有效位及故障。
 
-设备被动反馈在 `modules/motor`，配置在 `config/motor_config.h`。后续获准的行为从 `shoot.c` 开发，原M2006示例可从Git基线查看。
+协议打包与保护在驱动和 Motor 任务中，设备身份与参数在 `config/motor_config.h`，入口与安全确认见 [shoot.c](shoot.c)。

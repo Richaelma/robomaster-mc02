@@ -18,6 +18,7 @@ static unsigned fifo_count, received, filters, starts, stops, aborts;
 static uint8_t filter_fails, bus_off[3], start_fails;
 static uint8_t irq_mask;
 static FDCAN_HandleTypeDef *notify_fail;
+static FDCAN_HandleTypeDef *last_rx_bus;
 static uint32_t dlc = FDCAN_DLC_BYTES_8;
 
 uint32_t __get_PRIMASK(void) { return irq_mask; }
@@ -71,6 +72,7 @@ int HAL_FDCAN_GetErrorCounters(FDCAN_HandleTypeDef *can, FDCAN_ErrorCountersType
 static void Receive(CANInstance *instance)
 {
     assert(instance->rx_len == 8 && instance->rx_buff[7] == 0x5a);
+    last_rx_bus = instance->can_handle;
     ++received;
 }
 int main(void)
@@ -139,6 +141,22 @@ int main(void)
     HAL_FDCAN_ErrorStatusCallback(&hfdcan2, FDCAN_IT_BUS_OFF); // Late interrupt must not count twice.
     assert(mc02_can_diagnostics[1].bus_off_events == 1 && !mc02_can_diagnostics[1].bus_off);
     assert(starts == 7 && stops == 3 && aborts == 2);
+
+    // Same RX ID on CAN2 and CAN3 is legal and dispatches only to the matching bus.
+    CAN_Init_Config_s shared2 = {.can_handle = &hfdcan2, .tx_id = 2, .rx_id = 0x201,
+                                 .can_module_callback = Receive};
+    CAN_Init_Config_s shared3 = {.can_handle = &hfdcan3, .tx_id = 3, .rx_id = 0x201,
+                                 .can_module_callback = Receive};
+    assert(CANRegister(&shared2) && CANRegister(&shared3));
+    assert(!CANRegister(&shared2)); // Same bus + same RX ID still rejected.
+    const unsigned before = received;
+    dlc = FDCAN_DLC_BYTES_8;
+    fifo_count = 1;
+    HAL_FDCAN_RxFifo0Callback(&hfdcan2, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    assert(received == before + 1 && last_rx_bus == &hfdcan2);
+    fifo_count = 1;
+    HAL_FDCAN_RxFifo0Callback(&hfdcan3, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    assert(received == before + 2 && last_rx_bus == &hfdcan3);
     puts("CAN registration, FIFO draining, invalid DLC, init retry, bus-off recovery passed");
     return 0;
 }
