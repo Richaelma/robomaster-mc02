@@ -1,7 +1,7 @@
 <!-- @file CHANGELOG.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 2026-12-12 GHOST-MANTA V1.0
 

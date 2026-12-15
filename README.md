@@ -1,7 +1,7 @@
 <!-- @file README.md；整车工程总入口。
 Copyright (c) 2026 Richaelma（本项目新增文档内容）。
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 根MIT与第三方权利不变，见第20节。 -->
 # RoboMaster MC02 Robot Framework
 
@@ -96,6 +96,8 @@ basic_framework_mc02/
 ├── USB_DEVICE/        CDC应用与USB板级接入
 ├── tests/             主机回归、有限硬件替身和fixtures合成参数
 ├── bench/j4310/       独立J4310只收诊断镜像
+├── bench/mg4005/      独立MG4005E-i10台架验证镜像（默认只读）
+├── reference/lk9025/  旧LK9025参考归档（仅参考编译）
 ├── tools/             PC侧虚拟MC02、帧检查和回放工具
 ├── .Doc/              当前项目文档及保留的上游历史资料
 ├── .github/workflows/ 固件与主机回归的CI配置
@@ -180,7 +182,7 @@ flowchart TD
 |---|---|---|---|
 | CAN1 | `ChassisInit → DJIMotorInitP630Wheel` | `DecodeDJIMotor`，反馈ID为 `0x200+ID` | 全向轮目标 → MCU速度PID → `0x200`四轮电流组帧 |
 | CAN2 P630 | `ShootInit → InitFriction → DJIMotorInitP630Speed` | 同P630解析，各自发布左右槽位 | 两路独立转速PID，ID1..4用 `0x200`，ID5..8用 `0x1FF` |
-| CAN2 MG | `ShootInit → MGInit` | `Receive → LKMGFeedbackDecodeVersion` | `MGTask`负责状态同步、88/A2/A4/81和查询，版本显式为236或240 |
+| CAN2 MG | `ShootInit → MGInit`（通信参数有效即登记，运动参数完整才允许输出） | `Receive → LKMGFeedbackDecodeVersion` | `MGTask`只读轮询或主动88/A2/A4/81，版本显式236或240，双编码器独立字段未公开 |
 | CAN3 | `GimbalInit → DMMotorInit` | `DecodeDMFeedback → DmFeedbackDecode`，RX=MST_ID | `DMMotorControl`，TX=ESC_ID，FC/FD及MIT帧 |
 
 `CANRegister()`登记BSP实例、回调和硬件过滤器，MotorManager则是静态九槽反馈表，二者职责不同。只收构建由 `MotorFeedbackInit()` 或底盘只收入口登记，不参与主动控制。P630、MG和J4310的帧布局各异，不能直接替换解码器。字节说明、版本差异及参考来源见 [MOTOR_CONTROL_CHAIN](.Doc/MOTOR_CONTROL_CHAIN.md) 与 [MG_PROTOCOL_RESEARCH](.Doc/MG_PROTOCOL_RESEARCH.md)。
@@ -194,11 +196,11 @@ flowchart TD
 | 底盘四轮 | `ChassisInit → UpdateWheelDrive → DJIMotorSetRef → DJIMotorControl` | 运动学输出转子deg/s，MCU速度PID输出电流计数，P630内部闭电流环 |
 | 左摩擦轮 | `ShootInit → ShootTask → DJIMotorSetRef/Enable/Stop → DJIMotorControl` | 左路RPM目标乘6转deg/s，独立速度PID和槽位停机 |
 | 右摩擦轮 | 同左路，使用独立实例、方向、增益和限幅 | 共享组帧也不会因单路停机清掉另一路槽位 |
-| MG拨弹 | `MGInit → ShootTask → MGSetSpeed/SetPosition → MGTask` | MCU换算输出轴目标，MG内部执行速度/位置闭环 |
+| MG拨弹 | `MGInit → ShootTask → MGSetSpeed/SetPosition → MGTask` | MCU换算输出轴目标并执行保护，MG内部执行速度/位置闭环；只填ID/版本先只读查询 |
 | Yaw J4310 | `DMMotorInit → GimbalTask → DMMotorSetMITCommand → DMMotorControl` | MCU角度环和速度环输出电机输出轴扭矩，MIT的kp/kd为0 |
 | Pitch J4310 | 同Yaw，独立Master ID、PID、方向、零点和限位 | 与Yaw成批提交参考，关键轴故障时两轴停止 |
 
-以上路径均有代码和离线覆盖。真正的控制效果仍等待电机协议/内部限制读回、机械标定和实车验证。MG独立双编码器CAN字段的缺口单独记录，不能把推导的输出角等同于辅助编码器独立测量。逐电机初始化、接收、反馈、打包和BSP函数矩阵见 [完整调用链](.Doc/MOTOR_CONTROL_CHAIN.md)。
+以上路径均有代码和离线覆盖。真正的控制效果仍等待电机协议/内部限制读回、机械标定和实车验证。MG 的 0x92/R 是电机侧角推导的输出轴坐标，不能等同于辅助编码器独立测量；0x90/0x94 仅作只读原始诊断。逐电机初始化、接收、反馈、打包和BSP函数矩阵见 [完整调用链](.Doc/MOTOR_CONTROL_CHAIN.md)。
 
 ## 9. 底盘控制模块
 
@@ -247,7 +249,7 @@ joint_rate_ref = angle_PID + rate_feedforward - dot(omega_base_est, joint_axis)
 
 上层在已配置的控制路径中构造 `Shoot_Ctrl_Cmd_s`，周期调用 `ShootSetCommand(&command)`；云台同理由 `GimbalSetCommand(&command)` 提交。默认 `RobotCMDTask` 尚未给这两个接口绑定遥控键位，NUC也没有调用它们。
 
-`ShootReadFeedback()` 提供配置/在线/应用请求掩码、实际RPM、拨弹速度与位置有效位、设备开启状态和故障。MG的 `enabled` 是9A设备ON状态，81零扭矩停止后可能仍为ON；应用当前控制请求看 `enabled_mask`。A4位置命令额外要求零点、机械范围和驱动内部限流确认。普通停止用81，不用可能清圈数的80。
+`ShootReadFeedback()` 提供配置/在线/应用请求掩码、实际RPM、拨弹速度与位置有效位、设备开启状态和故障。MG只填CAN ID与协议版本即登记只读诊断并轮询0x9A/0x9C/0x92/0x94/0x90；运动参数完整后才允许输出。`enabled` 是9A设备ON状态，81零扭矩停止后可能仍为ON；应用当前控制请求看 `enabled_mask`。A4位置命令要求机械范围有效且先收到新鲜0x92，并使用电机内部maxTorque；普通停止用81，不用可能清圈数的80。
 
 当前状态管理是基本启停、期限和故障，不含弹速标定表、单发/连发时序、自动热量调度或比赛策略。目标工作RPM与拨弹行程由实物确定。
 
@@ -330,19 +332,20 @@ NUC走USB CDC：INS通过 `VisionSetAltitude()` 更新姿态，Telemetry调用 `
 | `make chassis-feedback` | CAN1按ID1..8只收，建立轮位映射，不发轮电流 |
 | `make synthetic` | 使用底盘合成参数验证主动底盘编译分支 |
 | `make actuators-synthetic` | 使用两份fixture同时链接九电机主动代码 |
-| `make reference-check` | 编译未接入整车的保留参考源，不生成整车参考镜像 |
-| `python tests/run_offline_tests.py` | 31种主机配置及协议工具检查，无需连接实物 |
+| `make reference-check` | 编译未接入整车的保留参考源（含 `reference/lk9025/`），不生成整车参考镜像 |
+| `python tests/run_offline_tests.py` | 29种主机配置及协议工具检查，无需连接实物 |
 
 常规输出为 `build/Basic_Framework_MC02.elf`；其他目标使用各自子目录，调试工程 [h723ozone.jdebug](h723ozone.jdebug) 指向常规ELF。修改编译宏后换用新的 `BUILD_DIR`，避免混用旧对象。
 
 ```sh
 make BUILD_DIR=build/passive EXTRA_DEFS="-include tests/fixtures/passive_motors_profile.h"
 make BENCH=j4310 EXTRA_DEFS="-include tests/fixtures/j4310_bench_profile.h"
+make BENCH=mg4005 BUILD_DIR=build/mg4005-bench EXTRA_DEFS="-DMC02_MG_BENCH_CAN_ID=1u -DMC02_MG_BENCH_PROTOCOL_VERSION=240u"
 make RTT=1 BUILD_DIR=build/rtt
 make BUILD_DIR=build/dbus EXTRA_DEFS="-DMC02_OPERATOR_USE_VTM=0"
 ```
 
-**所有使用 `tests/fixtures/` 的镜像都含合成身份或参数，不能直接用于实车。** 独立只收台架说明见 [bench/j4310/README](bench/j4310/README.md)。功能基线已通过31项主机配置、9个ARM链接镜像和参考源码检查，范围、警告和硬件边界见 [验收记录](.Doc/MOTOR_CONTROL_CHAIN.md)。本轮文档整理验证另见 [整理记录](.Doc/DOCUMENTATION_REPORT.md)。
+**所有使用 `tests/fixtures/` 的镜像都含合成身份或参数，不能直接用于实车。** 独立只收台架说明见 [bench/j4310/README](bench/j4310/README.md)；MG 最小台架（默认只读，运动模式需显式参数）见 [bench/mg4005/README](bench/mg4005/README.md)。本轮 MG 重构已通过 29 项主机配置/协议检查及相应 ARM 构建，协议研究和实物步骤见 [MG协议研究](.Doc/MG_PROTOCOL_RESEARCH.md)。
 
 ## 18. 后续开发指南
 
@@ -352,7 +355,7 @@ make BUILD_DIR=build/dbus EXTRA_DEFS="-DMC02_OPERATOR_USE_VTM=0"
 | 底盘控制 | [chassis.c](application/chassis/chassis.c)、[omni_kinematics.c](application/chassis/omni_kinematics.c) | mm/s、rad/s到转子deg/s；四轮整体联锁 |
 | 云台控制 | [gimbal.c](application/gimbal/gimbal.c) | 关节与INS目标不能混用，安装/轴向确认后再用姿态模式 |
 | 发射机构 | [shoot.c](application/shoot/shoot.c) | 左右RPM独立；MG普通停止不清圈数 |
-| 电机参数 | [motor_config.h](config/motor_config.h) | 实机读回和标定，禁止套参考车数值 |
+| 电机参数 | [motor_config.h](config/motor_config.h) | 实机读回和标定，禁止套参考车数值；MG只填ID/版本先只读，参数齐全后输出 |
 | IMU参数/采样 | [imu_config.h](config/imu_config.h)、[ins_task.c](modules/imu/ins_task.c) | 旋转方向、零偏、单位和新鲜度 |
 | 任务周期/优先级/栈 | [robot_config.h](config/robot_config.h)、[robot_task.c](application/robot_task.c) | 周期宏与任务创建分开维护，调整后测耗时和余量 |
 | 电机协议 | [dji_motor.c](modules/motor/DJImotor/dji_motor.c)、[mg_motor.c](modules/motor/LKmotor/mg_motor.c)、[dmmotor.c](modules/motor/DMmotor/dmmotor.c) | 按厂家版本核对，不跨协议复用布局 |
@@ -365,7 +368,7 @@ make BUILD_DIR=build/dbus EXTRA_DEFS="-DMC02_OPERATOR_USE_VTM=0"
 
 ## 19. 当前已知限制
 
-- MG电机端18位、减速机端14位的物理用途已核对，独立两端CAN读回映射及匹配固件镜像仍缺少可靠依据，`dual_encoder_valid=false`；0x92/R是电机角推导坐标。
+- MG电机端18位、减速机端14位的物理用途已核对；V2.40公开0x20主副编码器对齐及关联参数，但没有独立两端实时原始角CAN字段。当前0x92/R为电机角推导坐标，0x90/0x94仅只读原始诊断，不实现猜测性双编码器融合。
 - J4310实际型号/固件、MIT模式、PMAX/VMAX/TMAX及内部电流/扭矩限制待逐台读回。
 - BMI088安装、零偏、比例、温控与采样时序待本车标定，底盘不存在独立IMU数据源。
 - 电机ID、方向、零点、PID、机械限位和负载参数待确认，真实电机控制效果、停车距离及滑环转动丢包待实车验证。

@@ -1,7 +1,7 @@
 <!-- @file MOTOR_FRAMEWORK.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 电机设备与反馈
 
@@ -20,7 +20,7 @@ Copyright (c) 2026 Richaelma.
 
 P630 反馈角度为转子计数，速度为转子机械 RPM，电流 20/16384 A 每原始计数，有符号温度及故障字节按 V2.0 源核对。单圈和多圈角度仅在编码器模式确认后置位置有效位。公共位置仍是转子坐标，轮端减速转换由底盘模型处理。第一帧建立多圈基准。
 
-MG 各状态分别保存时间戳。`0x9A` 的 `current_kind=MOTOR_CURRENT_BUS`，`0x9C` 为 `MOTOR_CURRENT_TORQUE`。主动驱动按各字段时效合成快照，输出轴位置使用有依据的 0x92 电机角除以配置减速比。独立双路编码器读回映射尚未公开，`dual_encoder_valid=false`；0x90 原始值不冒充两个物理编码器角。详见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。
+MG 各状态分别保存时间戳。`0x9A` 的 `current_kind=MOTOR_CURRENT_BUS`，`0x9C` 为 `MOTOR_CURRENT_TORQUE`。驱动按各字段时效合成快照，输出轴位置使用有依据的 0x92 电机角除以配置减速比。独立双路编码器实时字段未公开；0x90/0x94 原始诊断不冒充两个物理编码器角，也不提供双编码器融合算法。只读诊断与运动输出分离，详见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。
 
 DM 的 16/12/12 位反馈保留状态、MOS/绕组温度及原始量。PMAX、VMAX、TMAX 为正且有限时才换算 rad、rad/s、N·m。寄存器响应形状计入歧义，无法当成运动反馈。实际硬件版本、模式与量程以原厂上位机读回为准。
 

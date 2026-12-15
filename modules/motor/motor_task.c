@@ -6,7 +6,7 @@
  * CAN2/CAN3主动输出由各PROFILE确认门选择；Emergency覆盖全部已接入主动设备。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #include "motor_task.h"
 #include "dji_motor.h"
@@ -95,9 +95,10 @@ void MotorFeedbackInit(void)
         .output_enabled = false, .direction = MC02_MG_DIRECTION,
         .reduction_ratio = MC02_MG_REDUCTION_RATIO,
         .current_a_per_lsb = MC02_MG_CURRENT_A_PER_LSB,
-        .position_limits_confirmed = MC02_MG_POSITION_LIMITS_CONFIRMED,
         .output_zero_rad = MC02_MG_OUTPUT_ZERO_RAD,
+        .control_period_ms = MC02_MG_CONTROL_PERIOD_MS,
         .feedback_timeout_ms = MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS,
+        .command_timeout_ms = MC02_ACTUATOR_COMMAND_TIMEOUT_MS,
     };
     if (!MGInit(&mg))
         SafetyLatchCritical(SAFETY_FAULT_REGISTRATION);
@@ -137,9 +138,7 @@ void MotorFeedbackTask(void)
 void MotorControlTask(void)
 {
     DJIMotorControl();
-#if MC02_MG_PROFILE_CONFIRMED
-    MGTask(HAL_GetTick(), SafetySystemReady());
-#endif
+    MGTask(HAL_GetTick(), SafetySystemReady()); // 未登记时为空操作；只读模式仅轮询查询帧。
 #if MC02_GIMBAL_PROFILE_CONFIRMED
     DMMotorControl();
 #endif
@@ -152,10 +151,8 @@ void MotorControlTask(void)
 void MotorEmergencyStop(void)
 {
     DJIMotorEmergencyStop();
-#if MC02_MG_PROFILE_CONFIRMED
     MGStop();
-    MGTask(HAL_GetTick(), false);
-#endif
+    MGTask(HAL_GetTick(), false); // 已配置MG立即尝试0x81；只读模式不发送管理帧。
 #if MC02_GIMBAL_PROFILE_CONFIRMED
     DMMotorEmergencyStop();
     DMMotorControl();

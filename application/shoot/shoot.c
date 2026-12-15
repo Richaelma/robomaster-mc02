@@ -6,7 +6,7 @@
  * 协议/PID发送留给驱动和Motor任务；不包含完整单发/连发、热量或弹速策略。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #include "shoot.h"
 #include "robot_def.h"
@@ -76,7 +76,9 @@ static void InitFriction(void)
 void ShootInit(void)
 {
     InitFriction();
-    if (MC02_MG_PROFILE_CONFIRMED && MC02_MG_PROTOCOL_CONFIRMED && MC02_CAN2_BITRATE_CONFIRMED)
+#if !MC02_CAN2_FEEDBACK_ONLY
+    if (MC02_MG_CAN_ID != 0u &&
+        (MC02_MG_PROTOCOL_VERSION == 236u || MC02_MG_PROTOCOL_VERSION == 240u))
     {
         const MGConfig config = {
             .can_handle = MC02_MG_CAN_HANDLE, .device_id = MC02_MG_CAN_ID,
@@ -87,20 +89,23 @@ void ShootInit(void)
             .current_limit_a = MC02_MG_CURRENT_LIMIT_A,
             .max_output_speed_rad_s = MC02_MG_MAX_OUTPUT_SPEED_RAD_S,
             .output_zero_rad = MC02_MG_OUTPUT_ZERO_RAD,
-            .position_limits_confirmed = MC02_MG_POSITION_LIMITS_CONFIRMED,
-            .position_control_confirmed = MC02_MG_POSITION_CONTROL_CONFIRMED,
             .min_output_position_rad = MC02_MG_MIN_OUTPUT_POSITION_RAD,
             .max_output_position_rad = MC02_MG_MAX_OUTPUT_POSITION_RAD,
             .control_period_ms = MC02_MG_CONTROL_PERIOD_MS,
             .feedback_timeout_ms = MC02_ACTUATOR_FEEDBACK_TIMEOUT_MS,
             .command_timeout_ms = MC02_ACTUATOR_COMMAND_TIMEOUT_MS,
         };
-        if (MGInit(&config) && MGReadStatus(HAL_GetTick()).configured)
+        if (MGInit(&config))
         {
-            feedback.configured_mask |= 4u;
-            mc02_motors[MOTOR_LOADER].isolated = false;
+            /* 通信参数正确即已登记；运动参数完整时才计入主动配置掩码。 */
+            if (MGReadStatus(HAL_GetTick()).configured)
+            {
+                feedback.configured_mask |= 4u;
+                mc02_motors[MOTOR_LOADER].isolated = false;
+            }
         }
     }
+#endif
     feedback.isolated = feedback.configured_mask == 0;
 }
 

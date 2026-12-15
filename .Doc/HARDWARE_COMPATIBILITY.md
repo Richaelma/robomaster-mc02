@@ -1,7 +1,7 @@
 <!-- @file HARDWARE_COMPATIBILITY.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 硬件兼容性与实物边界
 
@@ -21,6 +21,6 @@ MC02、BMI088、NUC 均在云台，底盘无独立 IMU。云台和底盘经滑�
 | NUC / 海康相机 | 保留SeaSky、增加独立版本诊断，PC模拟和回放 | USB长期断线恢复、相机外参及采样时延 |
 | 滑环 / 分电板 | 保留接口，受控24V输出低，ADC只发布raw | 最终线序、额定电流、转动丢包、分压/分流和功率参数 |
 
-P630来源和厂商协议已经固定版本核对，GPL固件源码只用于协议研究。MG厂家已确认电机端18位、减速机端14位编码器的用途，独立两路CAN读回映射仍未公开，保持 `dual_encoder_valid=false`。0x92/R 表示电机角推导的输出轴坐标。所有主动控制默认关闭，电机量程和机械零位在本车确认前保持未配置。来源与哈希见 [UPSTREAM_REFERENCES](UPSTREAM_REFERENCES.md) 和 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。
+P630来源和厂商协议已经固定版本核对，GPL固件源码只用于协议研究。MG厂家已确认电机端18位、减速机端14位编码器的用途；V2.40公开0x20主副编码器对齐和关联参数，但独立两路实时CAN字段仍未公开。0x92/R 表示电机角推导的输出轴坐标，0x90/0x94只作原始诊断。只填ID/版本可只读查询；运动参数完整才允许输出，量程和机械零位在本车确认前保持未配置。来源与哈希见 [UPSTREAM_REFERENCES](UPSTREAM_REFERENCES.md) 和 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。
 
 本版完成编译和离线验证，实际停车距离、CAN恢复、长时间DMA、Flash擦写、温控、看门狗复位及带载性能均待台架测试。[TEST_REPORT](TEST_REPORT.md)

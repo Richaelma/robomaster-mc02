@@ -1,7 +1,7 @@
 <!-- @file MOTOR_CONTROL_CHAIN.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # MC02 整车电机控制链路与联调记录
 
@@ -16,11 +16,11 @@ Copyright (c) 2026 Richaelma.
 | CAN1 四轮 M3508/P630 | 保留 `ChassisInit` | 保留 P630 RPM、电流、温度、故障；位置须编码器确认 | 保留四轮电流组帧 | 全向运动学＋原速度 PID，四轮联锁 | `ChassisTask`，原人工底盘入口 |
 | CAN2 左摩擦轮 | 已实现，独立配置 | 已实现 P630 反馈 | 已实现对应分组/槽位 | MCU 速度 PID，独立目标与停止 | `ShootTask` |
 | CAN2 右摩擦轮 | 已实现，独立配置 | 已实现 P630 反馈 | 已实现对应分组/槽位 | MCU 速度 PID，独立目标与停止 | `ShootTask` |
-| CAN2 MG4005E-i10 | 已实现，显式选择 V236/V240 | 已实现状态、电流、速度、原始模组值及 0x92 多圈角；独立双编码器读回未完成 | 已实现 0x88、0x81、0xA2；0xA4 另有确认门 | 电机内部速度/位置环，MCU 换算及限幅 | `ShootTask`，速度/位置/停止 |
+| CAN2 MG4005E-i10 | 已实现，显式选择 V236/V240；仅填 ID/版本即可只读登记 | 已实现状态、电流、速度、0x92 多圈角及 0x90/0x94 原始诊断；独立双编码器实时字段未公开 | 只读模式仅查询；运动参数完整后实现 0x88、0x81、0xA2、0xA4（位置模式先等新鲜 0x92） | 电机内部速度/位置环，MCU 换算及保护 | `ShootTask`速度/位置/停止；`bench/mg4005`台架 |
 | CAN3 Yaw J4310 | 已实现，初始化不发帧 | 已实现 16/12/12 反馈、状态、双温度与原始帧 | 已实现 MIT、FC 使能、FD 停止 | MCU 角度/角速度串级 PID，MIT 纯扭矩输出 | `GimbalTask` |
 | CAN3 Pitch J4310 | 已实现，初始化不发帧 | 同 Yaw，独立 Master ID | 同 Yaw，独立实例 | 同 Yaw，独立 PID/零点/限位 | `GimbalTask` |
 
-MG 已确认硬件是电机端 18 位主编码器＋减速机端 14 位辅助编码器，但没有找到与当前实物匹配的固件镜像，也没有可靠依据确认两端独立实时位置的 CAN 字段。`0x92/R` 是电机侧角度换算得到的输出轴坐标，不是独立辅助编码器测量；`dual_encoder_valid` 仍为 false。
+MG 已确认硬件是电机端 18 位主编码器＋减速机端 14 位辅助编码器；V2.40 公开 0x20 主副编码器对齐和关联参数，但没有可靠依据确认两端独立实时位置的 CAN 字段。`0x92/R` 是电机侧角度换算得到的输出轴坐标，不是独立辅助编码器测量；`0x90/0x94` 仅作原始诊断，不实现猜测性融合。
 
 ## 2. 完整调用链与上层使用
 
@@ -78,16 +78,16 @@ P630 按已阅读固件确认 `0x200+ID` 反馈、8192 格角度、转子机械 
 
 | 环节 | 文件与实际函数 |
 |---|---|
-| 初始化 | `shoot.c:ShootInit → modules/motor/LKmotor/mg_motor.c:MGInit → CANRegister`，只收注册，无自动使能 |
-| 接收解析 | `mg_motor.c:Receive → lk_feedback.c:LKMGFeedbackDecodeVersion`，显式区分 V236/V240；`Feedback` 只发布仍新鲜且已确认物理意义的字段 |
-| 设备管理 | `MotorManagerPublish(2, feedback_id, ...)`；应用使用 `MGReadStatus` 读取状态、原始反馈、有效位和锁存故障 |
-| 应用控制 | `ShootSetCommand → ShootTask → MGSetSpeed / MGSetPosition / MGStop` |
-| 控制/打包 | `MotorControlTask → MGTask`：先查询状态，显式 0x88 后再次用真实 0x9A 确认开启；输出轴参考按方向和减速比转换后打包 0xA2/0xA4，并轮询 0x9A/0x92 |
-| 实际发送 | `MGTask → Send/Command → CANTransmit`；请求 ID 为 0x140+ID，回复 ID 必须匹配明确选定版本与实机 AckID |
+| 初始化 | `shoot.c:ShootInit → modules/motor/LKmotor/mg_motor.c:MGInit → CANRegister`，只收注册，无自动使能；只填节点 ID/协议版本即登记只读，运动参数完整才置 configured |
+| 接收解析 | `mg_motor.c:Receive → lk_feedback.c:LKMGFeedbackDecodeVersion`，显式区分 V236/V240；`Feedback` 只发布仍新鲜且物理意义明确的字段，0x90/0x94 只保留原始诊断 |
+| 设备管理 | `MotorManagerPublish(2, feedback_id, ...)`；应用使用 `MGReadStatus` 读取状态、目标/实际值、原始反馈、有效位和锁存故障 |
+| 应用控制 | `ShootSetCommand → ShootTask → MGSetSpeed / MGSetPosition / MGStop`；`MGEnable/MGDisable` 供台架显式使能/失能 |
+| 控制/打包 | `MotorControlTask → MGTask`：只读模式只轮询 0x9A/0x9C/0x92/0x94/0x90 与 V2.40 只读参数；运动模式先确认在线和位置新鲜，再发 0x88 并用真实 0x9A ON 确认，按方向/减速比换算 A2/A4，轮询 0x9A/0x92 |
+| 实际发送 | `MGTask → Send/Command → CANTransmit`；请求 ID 为 0x140+ID，回复 ID 默认 0x140+ID，V2.40 可显式 0x180+ID；只读模式不发送 0x88/0x80/0x81/A2/A4 |
 
 0x9C/控制回复的速度单位是电机侧 °/s，不能按 RPM 解释。0x92 是有符号 56 位电机侧 0.01°，经确认的减速比换算为输出轴 rad，再扣机械零点。0x90 的“修正值/原始值”不能命名为两个物理编码器。
 
-普通停止使用 0x81，保留角度参考；显式 `MGDisable()` 才使用可能清圈数的 0x80。A4 没有逐帧电流上限，必须额外确认内部限流与机械范围后才允许位置控制。`MGReadParameter()` 仅在停止时排队白名单只读查询，不自动改配置、写 ROM、清错或校零。
+普通停止使用 0x81，保留角度参考；显式 `MGDisable()` 才使用可能清圈数的 0x80。A4 没有逐帧电流上限，必须确认内部限流与机械范围并设置有效 MIN<MAX 后才允许位置控制；位置模式先等新鲜 0x92。`MGReadParameter()` 仅在停止/只读时排队白名单只读查询，不自动改配置、写 ROM、清错或校零。
 
 ### CAN3 Yaw/Pitch J4310
 
@@ -155,13 +155,12 @@ torque_ref = direction * rate_PID(error = joint_rate_ref - measured_joint_rate)
 | `MC02_FRICTION_CURRENT_LIMITS` | 左/右 P630 电流原始计数 | |
 | `MC02_FRICTION_SPEED_PIDS` | 转子 deg/s → 电流原始计数 | |
 | `MC02_MG_CAN_ID`、`MC02_MG_FEEDBACK_ID` | MG 节点与真实回复 ID，无量纲 | |
-| `MC02_MG_PROTOCOL_VERSION` | 明确匹配的协议版本枚举；不是固件自动识别结果 | |
+| `MC02_MG_PROTOCOL_VERSION` | 显式 236 或 240；只填 ID 与版本即可在 bench/mg4005 只读查询，禁止自动猜版本 | |
 | `MC02_MG_DIRECTION`、`MC02_MG_REDUCTION_RATIO` | 方向 ±1；电机侧/输出轴比，无量纲 | |
 | `MC02_MG_CURRENT_A_PER_LSB`、`MC02_MG_CURRENT_LIMIT_A` | 实际电流换算 A/LSB；允许电流 A | |
 | `MC02_MG_MAX_OUTPUT_SPEED_RAD_S` | 输出轴速度上限 rad/s | |
 | `MC02_MG_OUTPUT_ZERO_RAD` | 输出轴坐标中的机械零点 rad | |
-| `MC02_MG_MIN_OUTPUT_POSITION_RAD`、`MC02_MG_MAX_OUTPUT_POSITION_RAD` | 输出轴机械范围 rad | |
-| `MC02_MG_POSITION_LIMITS_CONFIRMED`、`MC02_MG_POSITION_CONTROL_CONFIRMED` | 0x92适用性、零点/行程、A4内部限流确认，无量纲 | |
+| `MC02_MG_MIN_OUTPUT_POSITION_RAD`、`MC02_MG_MAX_OUTPUT_POSITION_RAD` | 输出轴机械范围 rad；下限必须小于上限才允许 A4 | |
 | `MC02_YAW_CAN_ID/MASTER_ID`、`MC02_PITCH_CAN_ID/MASTER_ID` | 两台 ESC_ID、MST_ID，无量纲；Master ID各自唯一，控制ID低8位不能冲突 | |
 | `MC02_YAW_POSITION_LIMIT_RAD`、`MC02_PITCH_POSITION_LIMIT_RAD` | 实际 PMAX 对称协议量程 rad | |
 | `MC02_YAW_VELOCITY_LIMIT_RAD_S`、`MC02_PITCH_VELOCITY_LIMIT_RAD_S` | 实际 VMAX 协议量程 rad/s | |
@@ -179,9 +178,9 @@ torque_ref = direction * rate_PID(error = joint_rate_ref - measured_joint_rate)
 | 各电机内部通信超时、内部电流/扭矩限制 | 厂家只读回或人工配置确认；ms、A/Nm，记录于台架日志 | |
 | 实际摩擦轮工作转速、拨弹单次行程/速度 | 上层命令所用目标；RPM、输出轴 rad/rad/s | |
 
-`MC02_CHASSIS_PROFILE_CONFIRMED`、`MC02_FRICTION_PROFILE_CONFIRMED`、`MC02_MG_PROFILE_CONFIRMED/PROTOCOL_CONFIRMED`、`MC02_GIMBAL_PROFILE_CONFIRMED`、`MC02_J4310_PROTOCOL_CONFIRMED` 是汇总确认门，不是绕过填参的开关。J4310 协议确认包括实机型号/固件、MIT模式、P/V/T量程及内部限流；MG 包括实机版本、协议及电流比例。
+`MC02_CHASSIS_PROFILE_CONFIRMED`、`MC02_FRICTION_PROFILE_CONFIRMED`、`MC02_GIMBAL_PROFILE_CONFIRMED`、`MC02_J4310_PROTOCOL_CONFIRMED` 等仍是其他设备/底盘确认门；MG 不再使用冗余确认宏，通信参数有效即只读登记、运动参数全部有效才解锁输出。J4310 协议确认包括实机型号/固件、MIT模式、P/V/T量程及内部限流；MG 仍需人工核对实机版本、协议及电流比例后填写参数。
 
-`MC02_ACTUATOR_COMMAND_TIMEOUT_MS/FEEDBACK_TIMEOUT_MS`、`MC02_MG_CONTROL_PERIOD_MS` 是现有软件调度策略，单位ms，现场根据实际反馈周期确认。`MC02_P630_ENCODER_CONFIRMED` 只控制已核实的 P630 位置有效位；旧被动 MG 的 `MC02_MG_ENCODER_COUNTS/OUTPUT_ENCODER_CONFIRMED/ANGLE_FEEDBACK_CONFIRMED` 不能作为独立双编码器映射或新主动协议确认的替代。
+`MC02_ACTUATOR_COMMAND_TIMEOUT_MS/FEEDBACK_TIMEOUT_MS`、`MC02_MG_CONTROL_PERIOD_MS` 是现有软件调度策略，单位 ms，现场根据实际反馈周期确认。`MC02_P630_ENCODER_CONFIRMED` 只控制已核实的 P630 位置有效位；MG 旧被动宏已删除，0x90/0x94 只作原始诊断，不能当作独立双编码器映射。
 
 ## 4. 实际参考资料、版本与许可
 
@@ -208,8 +207,9 @@ J4310第12页文字称节点ID取低8位，但反馈字节表和第14页调试�
 
 | 验证命令/配置 | 结果 | 说明 |
 |---|---|---|
-| `python tests/run_offline_tests.py` | 31种原生可执行配置及协议工具检查通过 | 原有25种回归＋3类驱动＋3种应用配置；本轮未运行可选SPVision源码测试 |
-| `mingw32-make -s -j8 all diagnostic chassis-feedback synthetic reference-check actuators-synthetic` | 全部通过 | 默认、诊断、CAN1只收、底盘合成、参考对象、九电机合成同时构建 |
+| `python tests/run_offline_tests.py` | 29种原生可执行配置及协议工具检查通过 | 本轮 MG 重构后更新；旧被动 MG 测试已合并到 `test_mg_control`，未运行可选SPVision源码测试 |
+| `mingw32-make -s -j8 all diagnostic chassis-feedback synthetic reference-check actuators-synthetic` | 全部通过（2026-12-15 复核） | 默认、诊断、CAN1只收、底盘合成、参考对象、九电机合成；另新增只读 MG 台架镜像构建 |
+| `mingw32-make BENCH=mg4005 ...` | 通过 | 独立只读 MG 台架镜像，无未定义符号；见 `bench/mg4005/README.md` |
 | `mingw32-make BUILD_DIR=build/passive EXTRA_DEFS="-include tests/fixtures/passive_motors_profile.h"` | 通过 | CAN2/CAN3显式版本只收注册，无运动发送入口 |
 | `mingw32-make BUILD_DIR=build/dbus EXTRA_DEFS="-DMC02_OPERATOR_USE_VTM=0"` | 通过 | 保留DBUS人工底盘构建 |
 | `mingw32-make RTT=1 BUILD_DIR=build/rtt` | 通过 | 保留RTT日志构建 |
@@ -219,7 +219,7 @@ J4310第12页文字称节点ID取低8位，但反馈字节表和第14页调试�
 
 本机 make 为 `D:/mingw64/bin/mingw32-make.exe`，各ARM命令实际追加 `GCC_PATH=C:/Users/marui/AppData/Local/Temp/ghost-manta-toolchain/bin`。ARM全构建日志在 `build/motor-control-final-profiles.log`，兼容构建在 `build/motor-control-{passive,dbus,rtt,j4310}.log`；最终主机日志在 `build/motor-control-offline-final.log`。日志为本机产物，不提交仓库；CI已增加 `actuators-synthetic`，远端CI尚未执行。
 
-P630新增测试覆盖独立目标/槽位停止、1..4与5..8分组、速度反馈及故障；原有四种CAN1配置全部通过。MG测试覆盖V236/V240、反馈物理量、88后的真实ON确认、A2/A4字节与单位、短反馈期限下控制不被查询饿死、冷启动位置模式、跨tick更新、停止重试与故障联锁。默认应用以及误开确认位但参数仍空的配置均零注册、零CAN发送。合成应用链接真实Gimbal/Shoot、五台设备驱动、PID、MotorManager和Safety；CAN/INS使用有限mock，覆盖外传动/负方向、±179°短弧、旋转基座补偿、5ms/1ms交接、独立摩擦轮故障、MG速度/位置、失联与Stop抢占旧命令。DM驱动专项还链接实际CAN BSP及HAL FIFO接收路径。
+P630新增测试覆盖独立目标/槽位停止、1..4与5..8分组、速度反馈及故障；原有四种CAN1配置全部通过。MG测试覆盖V236/V240字段、0x92符号扩展、只读轮询/参数查询、88后的真实ON确认、位置模式先等新鲜0x92、A2/A4字节与单位、短反馈期限下控制不被查询饿死、冷启动位置模式、跨tick更新、停止/失能回包、失能清故障与故障联锁。默认应用以及误开确认位但参数仍空的配置均零注册、零CAN发送。合成应用链接真实Gimbal/Shoot、五台设备驱动、PID、MotorManager和Safety；CAN/INS使用有限mock，覆盖外传动/负方向、±179°短弧、旋转基座补偿、5ms/1ms交接、独立摩擦轮故障、MG速度/位置、失联与Stop抢占旧命令。DM驱动专项还链接实际CAN BSP及HAL FIFO接收路径。
 
 本轮工作树验收镜像的链接布局如下，RAM含链接脚本预留的C堆/MSP栈区域，不代表运行时已用堆或栈水位；提交后来源字符串变化可能造成少量Flash差异。
 
@@ -245,7 +245,7 @@ J4310测试已经覆盖：初始化无TX、显式FC、等待真实使能反馈�
 1. 已实现：四类设备的实际控制路径、Shoot/Gimbal接口、显式版本/配置门、必要停止与故障处理；没有增加独立电机任务、动态设备系统或第三方依赖。
 2. 已通过离线验证：31种主机配置及协议工具、9个ARM链接镜像与参考源码编译；具体范围见第5节。测试没有替代实机响应和标定验证。
 3. 等待实物参数：逐台读取型号、固件、ID、波特率、范围及内部限制，填写第3节，再按轴/电机逐步确认方向、零位、PID与机械行程。
-4. 等待资料/实物确认：MG独立两物理编码器CAN映射与匹配固件镜像仍缺失，保持`dual_encoder_valid=false`；当前已实现的0x92/R公共坐标不能消除这项缺口。
+4. 等待资料/实物确认：MG 独立两物理编码器实时 CAN 映射与匹配固件镜像仍缺失；V2.40 公开 0x20 对齐及关联参数但不提供两路独立实时角字段。当前 0x92/R 公共坐标与 0x90/0x94 原始诊断不能消除这项缺口。
 5. 等待实车联调：验证各电机命令周期、反馈延迟、断线/总线恢复与设备端超时，随后验证云台安装旋转、关节轴方向、姿态模式和旋转底盘下补偿。滑环传输、零力停止后的惯性及真实输出限制均需现场记录。
 
 首次联调观察 `ShootReadFeedback()` 的configured/online/enabled mask、目标/实际RPM、loader有效位与faults；观察 `GimbalReadFeedback()` 的关节/IMU/base-rate有效位、参考速度、扭矩与faults；同时查看`mc02_motors`、`mc02_can_diagnostics`、`DMMotorReadStatus()`及`MGReadStatus()`的原始帧/设备状态/本地故障。只在停止模式显式清本地锁存，再给新的周期目标；不通过清错、校零或改电机寄存器掩盖安装/协议问题。

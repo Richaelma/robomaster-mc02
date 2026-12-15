@@ -1,7 +1,7 @@
 <!-- @file SYSTEM_ARCHITECTURE.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # GHOST-MANTA 整车底层平台 V1.0
 
@@ -38,6 +38,6 @@ MC02、BMI088 和 NUC 安装在云台。INS 默认提供传感器坐标诊断，
 - 引脚、DMA、Message RAM 与缓存策略见 [MC02_RESOURCE_MAP](MC02_RESOURCE_MAP.md)。
 - 实物配置与调试入口见 [DEVELOPMENT_GUIDE](DEVELOPMENT_GUIDE.md) 和 [CALIBRATION_CHECKLIST](CALIBRATION_CHECKLIST.md)。
 
-`reference-check` 仍编译旧 HT/LK9025/舵机/超级电容/裁判 UI 源。DM 驱动已适配两台 J4310 并加入整车运行源。旧独立 BMI088 实现归入参考组，实际 INS 只使用 `modules/imu`。旧 GM6020/M2006 应用示例可从 Git 基线查看。
+`reference-check` 仍编译旧 HT/LK9025（已归档到 `reference/lk9025/`）/舵机/超级电容/裁判 UI 源。DM 驱动已适配两台 J4310 并加入整车运行源。旧独立 BMI088 实现归入参考组，实际 INS 只使用 `modules/imu`。旧 GM6020/M2006 应用示例可从 Git 基线查看。
 
 原平台验证见 [TEST_REPORT](TEST_REPORT.md)，本轮电机主动控制的调用链、验证与待实物状态见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。

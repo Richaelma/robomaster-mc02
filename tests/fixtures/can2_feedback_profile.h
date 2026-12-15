@@ -5,7 +5,7 @@
  * 本文件不是本车标定；不得把这里的ID、量程、PID、方向或零位复制到config/用于实车。
  * @copyright Copyright (c) 2026 Richaelma.
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #ifndef MC02_TEST_CAN2_FEEDBACK_PROFILE_H
 #define MC02_TEST_CAN2_FEEDBACK_PROFILE_H
@@ -15,5 +15,6 @@
 #define MC02_FRICTION_LEFT_ID 5
 #define MC02_FRICTION_RIGHT_ID 6
 #define MC02_MG_CAN_ID 3
+#define MC02_MG_PROTOCOL_VERSION 236
 
 #endif

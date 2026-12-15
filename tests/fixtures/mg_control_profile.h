@@ -5,7 +5,7 @@
  * 本文件不是本车标定；不得把这里的ID、量程、PID、方向或零位复制到config/用于实车。
  * @copyright Copyright (c) 2026 Richaelma.
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #pragma once
 
@@ -15,7 +15,7 @@ static const MGConfig mg_test_config = {
     .protocol_version = 240u, .output_enabled = true, .direction = -1,
     .reduction_ratio = 10.0f, .current_a_per_lsb = 0.01f,
     .current_limit_a = 2.0f, .max_output_speed_rad_s = 1.0f,
-    .output_zero_rad = 0.02f, .position_limits_confirmed = true, .position_control_confirmed = true,
+    .output_zero_rad = 0.02f,
     .min_output_position_rad = -1.0f, .max_output_position_rad = 1.0f,
     .control_period_ms = 2u, .feedback_timeout_ms = 40u, .command_timeout_ms = 100u,
 };
@@ -38,4 +38,4 @@ static const uint8_t mg_test_encoder236[8] = {0x90, 0, 0x23, 0x01, 0x56, 0x04, 0
 static const uint8_t mg_test_version_reply[8] = {0x40, 3, 0x42, 0xE0, 0xF0, 0, 0, 0};
 static const uint8_t mg_test_read_version[8] = {0x40, 3, 0x42, 0xE0, 0, 0, 0, 0};
 static const uint8_t mg_test_speed_command[8] = {0xA2, 0, 200, 0, 0x9E, 0xE9, 0xFF, 0xFF};
-static const uint8_t mg_test_position_command[8] = {0xA4, 0, 0x3C, 0x02, 0x25, 0xE5, 0xFF, 0xFF};
+static const uint8_t mg_test_position_command[8] = {0xA4, 0, 0x3D, 0x02, 0x25, 0xE5, 0xFF, 0xFF};

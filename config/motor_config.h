@@ -8,12 +8,13 @@
  * P630使用转子RPM/deg/s和电流计数；MG使用输出轴rad/rad/s；J4310协议量程与关节限制分开。
  * @copyright Copyright (c) 2026 Richaelma.
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #pragma once
 
 // CAN2/CAN3 默认不输出。填入实物参数并确认配置后，可选择只收诊断或主动控制。
 // TODO(实物)：读取两只 P630 的 ID（1..8）与 MG CAN ID（V236:1..32，V240:1..63）。
+// MG 只读诊断只需填写 ID 与显式协议版本；运动输出还需填完整其余 MG 参数。
 #ifndef MC02_CAN2_FEEDBACK_ONLY
 #define MC02_CAN2_FEEDBACK_ONLY 0 // 1注册CAN2只收诊断，不加入主动组；身份及MG协议版本须明确。
 #endif
@@ -29,8 +30,9 @@
     (MC02_FRICTION_LEFT_ID < 1 || MC02_FRICTION_LEFT_ID > 8 || \
      MC02_FRICTION_RIGHT_ID < 1 || MC02_FRICTION_RIGHT_ID > 8 || \
      MC02_FRICTION_LEFT_ID == MC02_FRICTION_RIGHT_ID || MC02_MG_CAN_ID < 1 || \
-     MC02_MG_CAN_ID > (MC02_MG_PROTOCOL_VERSION == 240 ? 63 : 32))
-#error "Configure the actual CAN2 P630 and MG IDs before enabling feedback capture"
+     MC02_MG_CAN_ID > (MC02_MG_PROTOCOL_VERSION == 240 ? 63 : 32) || \
+     (MC02_MG_PROTOCOL_VERSION != 236 && MC02_MG_PROTOCOL_VERSION != 240))
+#error "Configure the actual CAN2 P630 IDs and explicit MG ID/protocol version before feedback capture"
 #endif
 // Yaw / Pitch 均为 J4310-2EC，设备 ID、Master ID 和量程待原厂上位机读回。
 // 独立监听沿用 bench/j4310，台架不发送控制指令。
@@ -122,16 +124,6 @@
 #ifndef MC02_P630_ENCODER_CONFIRMED
 #define MC02_P630_ENCODER_CONFIRMED 0 // 确认P630编码器模式和8192格角度后才发布位置有效位。
 #endif
-#ifndef MC02_MG_ENCODER_COUNTS
-#define MC02_MG_ENCODER_COUNTS 0u // 旧V236被动角度换算的每圈计数；0未知，不证明两路物理编码器映射。
-#endif
-#ifndef MC02_MG_OUTPUT_ENCODER_CONFIRMED
-#define MC02_MG_OUTPUT_ENCODER_CONFIRMED 0 // 旧V236编码器字段对应关系确认位，不是新MG主动驱动授权。
-#endif
-// 0x92/0x94 的电机角度单位为 0.01 度，实际固件字段适用性待被动读回核实。
-#ifndef MC02_MG_ANGLE_FEEDBACK_CONFIRMED
-#define MC02_MG_ANGLE_FEEDBACK_CONFIRMED 0 // 旧被动0x92/94电机侧角度适用性确认位；不代表输出辅助编码器。
-#endif
 #if MC02_CAN3_FEEDBACK_ONLY && \
     (MC02_YAW_CAN_ID < 1 || MC02_YAW_CAN_ID > 2047 || \
      MC02_PITCH_CAN_ID < 1 || MC02_PITCH_CAN_ID > 2047 || \
@@ -150,7 +142,7 @@
 
 // 主动控制参数。所有实物量保持未配置，软件周期是初始调度策略。
 #ifndef MC02_CAN2_BITRATE_CONFIRMED
-#define MC02_CAN2_BITRATE_CONFIRMED 0 // 逐台确认CAN2设备波特率与当前Cube设置一致后置1，不自动改时序。
+#define MC02_CAN2_BITRATE_CONFIRMED 0 // 确认摩擦轮P630波特率与当前Cube设置一致后置1；MG按ID/版本/参数填写解锁，不自动改时序。
 #endif
 #ifndef MC02_CAN3_BITRATE_CONFIRMED
 #define MC02_CAN3_BITRATE_CONFIRMED 0 // 确认CAN3电机波特率与当前Cube设置一致后置1。
@@ -176,43 +168,41 @@
 #ifndef MC02_FRICTION_SPEED_PIDS
 #define MC02_FRICTION_SPEED_PIDS {{.Kp = 0}, {.Kp = 0}} // {左,右}PID配置；输入转子deg/s，输出/积分限幅为电流计数。
 #endif
-#ifndef MC02_MG_PROFILE_CONFIRMED
-#define MC02_MG_PROFILE_CONFIRMED 0 // MG主动配置汇总确认；不是绕过未配置参数的开关。
-#endif
-#ifndef MC02_MG_PROTOCOL_CONFIRMED
-#define MC02_MG_PROTOCOL_CONFIRMED 0 // 本机型号、固件、协议、物理量比例及内部限制已核对才置1。
+// MG4005E-i10 双编码器 CAN 版（CAN2）。以下零值=TODO(台架)未配置，不靠额外确认位放行：
+// 协议版本与节点 ID 填写正确即可先只读查询；其余运动参数全部有效后才允许运动帧输出。
+// 电机内部已完成电流/速度/位置闭环，MCU 只下发输出轴目标并执行保护。
+#ifndef MC02_MG_PROTOCOL_VERSION
+#define MC02_MG_PROTOCOL_VERSION 0 // TODO(实物)：按上位机读回固件版本显式填 236 或 240，禁止猜测。
 #endif
 #ifndef MC02_MG_FEEDBACK_ID
-#define MC02_MG_FEEDBACK_ID 0u // 实机回复标准ID；按版本及differentAckId读回，0未知。
+#define MC02_MG_FEEDBACK_ID 0u // 0=默认回复ID 0x140+ID；differentAckId=1 且 V240 时填 0x180+ID。
 #endif
 #ifndef MC02_MG_DIRECTION
-#define MC02_MG_DIRECTION 0 // 应用输出轴正方向与协议电机正方向关系，+1/-1，0未知。
+#define MC02_MG_DIRECTION 0 // TODO(台架)：输出轴正方向到协议电机正方向，填 +1 或 -1。
 #endif
 #ifndef MC02_MG_REDUCTION_RATIO
-#define MC02_MG_REDUCTION_RATIO 0.0f // 协议电机侧角/输出轴角之比，须核对实际传动和固件单位。
+#define MC02_MG_REDUCTION_RATIO 0.0f // TODO(实物)：电机侧角/输出轴角 R，从 0x00BE/0x00BF 或铭牌确认。
 #endif
 #ifndef MC02_MG_CURRENT_A_PER_LSB
-#define MC02_MG_CURRENT_A_PER_LSB 0.0f // 转矩电流A/原始计数，厂家版本有差异，不能照抄通用值。
+#define MC02_MG_CURRENT_A_PER_LSB 0.0f // TODO(实物)：Iq 安培比例，V240 读取 0x00A4(F32)，不可照抄示例。
 #endif
 #ifndef MC02_MG_CURRENT_LIMIT_A
-#define MC02_MG_CURRENT_LIMIT_A 0.0f // A2逐帧转矩电流上限A，换算后须在协议范围内。
+#define MC02_MG_CURRENT_LIMIT_A 0.0f // TODO(台架)：0xA2 逐帧电流/扭矩限制上限 A，换算 LSB 后须合规。
 #endif
 #ifndef MC02_MG_MAX_OUTPUT_SPEED_RAD_S
-#define MC02_MG_MAX_OUTPUT_SPEED_RAD_S 0.0f // MG输出轴速度绝对上限rad/s，打包时乘方向和减速比。
-#endif
-#ifndef MC02_MG_POSITION_LIMITS_CONFIRMED
-#define MC02_MG_POSITION_LIMITS_CONFIRMED 0 // 0x92适用性、输出零点和机械行程确认位。
-#endif
-#ifndef MC02_MG_POSITION_CONTROL_CONFIRMED
-#define MC02_MG_POSITION_CONTROL_CONFIRMED 0 // A4位置模式额外确认，包含电机内部限流；A4无逐帧电流限制。
+#define MC02_MG_MAX_OUTPUT_SPEED_RAD_S 0.0f // TODO(台架)：输出轴速度绝对上限 rad/s，A4 另要求换算后<=65535dps。
 #endif
 #ifndef MC02_MG_OUTPUT_ZERO_RAD
-#define MC02_MG_OUTPUT_ZERO_RAD 0.0f // MG输出轴机械零点rad；由0x92电机角/R得到的坐标中定义。
-#define MC02_MG_MIN_OUTPUT_POSITION_RAD 0.0f // MG相对机械零点的输出轴下限rad。
-#define MC02_MG_MAX_OUTPUT_POSITION_RAD 0.0f // MG相对机械零点的输出轴上限rad。
+#define MC02_MG_OUTPUT_ZERO_RAD 0.0f // TODO(台架)：输出轴机械零点 rad（方向/R 换算后的坐标）。
+#endif
+#ifndef MC02_MG_MIN_OUTPUT_POSITION_RAD
+#define MC02_MG_MIN_OUTPUT_POSITION_RAD 0.0f // TODO(台架)：位置模式相对机械零点下限 rad，必须小于上限。
+#endif
+#ifndef MC02_MG_MAX_OUTPUT_POSITION_RAD
+#define MC02_MG_MAX_OUTPUT_POSITION_RAD 0.0f // TODO(台架)：位置模式相对机械零点上限 rad；先用 0x008C 确认内部限流。
 #endif
 #ifndef MC02_MG_CONTROL_PERIOD_MS
-#define MC02_MG_CONTROL_PERIOD_MS 5u // MGTask发送分频周期ms，运行在现有1 ms Motor任务中。
+#define MC02_MG_CONTROL_PERIOD_MS 5u // MGTask 发送分频周期 ms；通信超时复用 ACTUATOR_*_TIMEOUT_MS。
 #endif
 #ifndef MC02_GIMBAL_PROFILE_CONFIRMED
 #define MC02_GIMBAL_PROFILE_CONFIRMED 0 // 两轴机械、电机及PID配置确认后置1；默认不输出。
@@ -249,8 +239,8 @@
 #ifndef MC02_GIMBAL_AXES_HOME
 #define MC02_GIMBAL_AXES_HOME {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}} // 零Pitch时，校正IMU刚体坐标中的{Yaw,Pitch}正轴单位向量。
 #endif
-#if MC02_CAN2_FEEDBACK_ONLY && (MC02_FRICTION_PROFILE_CONFIRMED || MC02_MG_PROFILE_CONFIRMED)
-#error "Use active device registration instead of the all-CAN2 receive-only profile"
+#if MC02_CAN2_FEEDBACK_ONLY && MC02_FRICTION_PROFILE_CONFIRMED
+#error "Use active friction registration instead of the all-CAN2 receive-only profile"
 #endif
 #if MC02_CAN3_FEEDBACK_ONLY && MC02_GIMBAL_PROFILE_CONFIRMED
 #error "Select active gimbal registration or CAN3 receive-only registration"

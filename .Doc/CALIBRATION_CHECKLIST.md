@@ -1,7 +1,7 @@
 <!-- @file CALIBRATION_CHECKLIST.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 实物标定清单
 
@@ -20,13 +20,13 @@ Copyright (c) 2026 Richaelma.
 | 底盘整体确认 | `MC02_CHASSIS_PROFILE_CONFIRMED` | 0 / 1 | 上述全部确认且低输出失联停车通过 |
 | P630 固件模式、ID、反馈频率、内部限流和控制超时 | 逐台电调；MC02 的 `*_TIMEOUT_MS` | ms、Hz、A | 原厂上位机读回及断线实测，MC02 默认反馈20 ms、参考30 ms独立联锁 |
 | P630 角度可信性 | `MC02_P630_ENCODER_CONFIRMED` | 0 / 1 | 实际有编码器模式、掉编码器后的反馈行为 |
-| 两只摩擦轮及 MG ID | `MC02_FRICTION_*_ID/MC02_MG_CAN_ID` | P630 1–8，MG 按协议版本 | 原厂读回，先监听再确认主动配置 |
-| CAN2/CAN3 波特率与协议 | `MC02_CAN{2,3}_BITRATE_CONFIRMED`、`MC02_{MG,J4310}_PROTOCOL_CONFIRMED` | bit/s、0 / 1 | 与 Cube FDCAN 配置逐台比对，确认 J4310 MIT 模式与内部限流 |
+| 两只摩擦轮及 MG ID | `MC02_FRICTION_*_ID/MC02_MG_CAN_ID` | P630 1–8，MG 按协议版本 | 原厂读回；MG只填ID与协议版本即可先在 bench/mg4005 只读查询 |
+| CAN2/CAN3 波特率与协议 | `MC02_CAN{2,3}_BITRATE_CONFIRMED`、`MC02_MG_PROTOCOL_VERSION`、`MC02_J4310_PROTOCOL_CONFIRMED` | bit/s、0/236/240、0 / 1 | 与 Cube FDCAN 配置逐台比对；MG显式填236或240并读回固件版本，J4310确认MIT模式与内部限流 |
 | 摩擦轮方向、转速、电流和 PID | `MC02_FRICTION_DIRECTIONS/MAX_RPM/CURRENT_LIMITS/SPEED_PIDS/PROFILE_CONFIRMED` | ±1、RPM、原始计数、deg/s→计数 | 两只分别空载台架验证，禁止复制参考车增益 |
-| MG 固件协议、反馈地址、电流比例 | `MC02_MG_PROTOCOL_VERSION/FEEDBACK_ID/CURRENT_A_PER_LSB` | 0 / 236 / 240，11 bit，A/LSB | 上位机或 V240 只读参数核对，不按型号猜量程 |
+| MG 固件协议、反馈地址、电流比例 | `MC02_MG_PROTOCOL_VERSION/FEEDBACK_ID/CURRENT_A_PER_LSB` | 0 / 236 / 240，11 bit，A/LSB | 上位机或 V240 只读参数 `0xE042/0x0002/0x00A4` 核对，不按型号猜量程；0x00A4 F32 为 A/LSB |
 | MG 方向、减速比、电流和速度上限 | `MC02_MG_DIRECTION/REDUCTION_RATIO/CURRENT_LIMIT_A/MAX_OUTPUT_SPEED_RAD_S` | ±1、比值、A、输出轴rad/s | 本车实测与厂家参数读回 |
-| MG 零位、行程和位置模式内部限流 | `MC02_MG_OUTPUT_ZERO_RAD/MIN_OUTPUT_POSITION_RAD/MAX_OUTPUT_POSITION_RAD/POSITION_LIMITS_CONFIRMED/POSITION_CONTROL_CONFIRMED` | 输出轴rad、0 / 1 | A4依赖电机内部限流，人工确认，不自动写寄存器 |
-| MG 编码器字段/位宽和角度适用性 | `MC02_MG_ENCODER_COUNTS/OUTPUT_ENCODER_CONFIRMED/ANGLE_FEEDBACK_CONFIRMED` | counts/rev、0 / 1 | 本机固件版本及原厂说明，双路映射尚未证实 |
+| MG 零位、行程和位置模式内部限流 | `MC02_MG_OUTPUT_ZERO_RAD/MIN_OUTPUT_POSITION_RAD/MAX_OUTPUT_POSITION_RAD` | 输出轴rad | 下限须小于上限才允许A4；A4依赖电机内部限流，先只读确认 `0x008C/8E/90`，不自动写寄存器 |
+| MG 双编码器诊断 | bench/mg4005 只读查询 `0x90/0x92/0x94`、`0x00BE/BF/C0/D9/DA/DB/CC` | 原始值、rad、计数 | 确认输出轴 `0x92/R` 方向/零点；独立两端实时原始角接口未公开，0x90/0x94仅作原始诊断 |
 | J4310 设备 ID、Master ID 与模式 | `MC02_{YAW,PITCH}_CAN_ID/MASTER_ID` | 11 bit，Master 各不相同 | 本机标签、原厂上位机读回，先只收核对 |
 | J4310 量程 | `MC02_{YAW,PITCH}_{POSITION_LIMIT_RAD,VELOCITY_LIMIT_RAD_S,TORQUE_LIMIT_NM}` | rad、rad/s、N·m | PMAX/VMAX/TMAX 实际读回 |
 | 云台方向、外传动、零位、限位与PID | `MC02_GIMBAL_DIRECTIONS/EXTERNAL_RATIOS/JOINT_ZEROS_RAD/MIN_ANGLES_RAD/MAX_ANGLES_RAD/MAX_SPEEDS_RAD_S/TORQUE_LIMITS_NM/POSITION_PIDS/VELOCITY_PIDS` | ±1、比值、rad、rad/s、输出轴Nm | 与 PMAX/VMAX 域一致；不重复计入电机内部减速 |

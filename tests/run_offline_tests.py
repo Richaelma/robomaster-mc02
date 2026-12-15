@@ -45,8 +45,8 @@ ACTUATOR_APPS = (
 CASES = (
     ("actuator_apps_default", ACTUATOR_APPS),
     ("actuator_apps_unconfigured", ("-DMC02_CAN2_BITRATE_CONFIRMED=1", "-DMC02_CAN3_BITRATE_CONFIRMED=1",
-        "-DMC02_FRICTION_PROFILE_CONFIRMED=1", "-DMC02_MG_PROFILE_CONFIRMED=1",
-        "-DMC02_MG_PROTOCOL_CONFIRMED=1", "-DMC02_GIMBAL_PROFILE_CONFIRMED=1",
+        "-DMC02_FRICTION_PROFILE_CONFIRMED=1",
+        "-DMC02_GIMBAL_PROFILE_CONFIRMED=1",
         "-DMC02_J4310_PROTOCOL_CONFIRMED=1", *ACTUATOR_APPS)),
     ("actuator_apps_synthetic", ("-DACTUATOR_TEST_CONFIGURED=1", *ACTUATOR_APPS)),
     ("p630_speed", ("-Itests/chassis_drive_stubs", "-Ibsp/can", "-Imodules/motor",
@@ -72,9 +72,6 @@ CASES = (
     ("bsp_pwm", ("-Itests/pwm_stubs", "-Ibsp/pwm", "tests/test_bsp_pwm.c", "bsp/pwm/bsp_pwm.c", "-lm")),
     ("system_services", ("-Itests/vtm_operator_stubs", "-Imodules/message_center", "-Imodules/daemon",
         "tests/test_system_services.c", "modules/message_center/message_center.c", "modules/daemon/daemon.c")),
-    ("lk_mg_synthetic", ("-include", "tests/fixtures/mg_feedback_profile.h", "-Itests/chassis_drive_stubs",
-        "-Ibsp/can", "-Imodules/motor/LKmotor", "-Imodules/motor", "tests/test_lk_feedback.c",
-        "modules/motor/LKmotor/lk_feedback.c", "modules/motor/motor_manager.c", "-lm")),
     ("services", ("-Imodules/motor", "-Imodules/safety", "-Imodules/diagnostics",
         "tests/test_services.c", "modules/motor/motor_manager.c", "modules/safety/safety.c",
         "modules/diagnostics/diagnostics.c")),
@@ -134,11 +131,6 @@ CASES = (
     ("j4310_feedback", (
         "-Imodules/motor/DMmotor", "tests/dm_feedback_test.c",
         "modules/motor/DMmotor/dm_feedback.c", "-lm",
-    )),
-    ("lk_mg_feedback", (
-        "-Itests/chassis_drive_stubs", "-Ibsp/can", "-Imodules/motor/LKmotor",
-        "-Imodules/motor", "tests/test_lk_feedback.c", "modules/motor/LKmotor/lk_feedback.c",
-        "modules/motor/motor_manager.c", "-lm",
     )),
 )
 

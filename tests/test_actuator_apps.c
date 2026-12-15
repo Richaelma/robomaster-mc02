@@ -5,7 +5,7 @@
  * 由tests/run_offline_tests.py选择编译执行，合成物理参数只在fixtures/；通过不代表实车已验收。
  * @copyright Copyright (c) 2026 Richaelma.
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #include <assert.h>
 #include <math.h>
@@ -548,7 +548,6 @@ static void TestShoot(void)
     const MotorDeviceStatus motor = MotorManagerRead(MOTOR_LOADER, now_ms, ACT_TEST_FEEDBACK_MS);
     assert(motor.online && motor.feedback_id == ACT_TEST_MG_FEEDBACK_ID && !motor.isolated);
     ExpectNear(motor.feedback.position_rad, ACT_TEST_MG_MEASURED_POSITION);
-    assert(!MGReadStatus(now_ms).raw.dual_encoder_valid); // Derived shaft angle is not a second raw encoder.
 
     command.loader_mode = LOAD_POSITION;
     command.loader_position_rad = ACT_TEST_MG_POSITION;

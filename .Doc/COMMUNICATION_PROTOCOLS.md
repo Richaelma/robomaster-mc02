@@ -1,7 +1,7 @@
 <!-- @file COMMUNICATION_PROTOCOLS.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 通信接口
 
@@ -68,24 +68,19 @@ NUC 串口入口可连接虚拟串口对的另一端，TCP 入口需客户端使
 
 测试覆盖链路解析、版本与长度拒绝、分粘包、CRC 损坏、过期数据、UART 错误后的重同步、USB 繁忙及重新枚举路径。真实图传、DBUS、电源管理模块和 NUC USB 枚举时序仍需台架联调。
 
-## MG4005E-i10 CAN：当前路径与旧被动兼容
+## MG4005E-i10 CAN：当前驱动
 
-当前整车主动路径使用 `MGInit → MGTask`，明确选择V236/V240并按真实AckID接收；只收配置使用 `MGInit(output_enabled=false)`。A2/A4、88/81、版本差异、电流比例和输出轴换算以 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md) 与 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md) 为准。MG独立两个物理编码器的CAN读回映射仍未确认。
+当前路径为 `ShootInit → MGInit → MGTask`（或独立台架 `bench/mg4005`）。`MGInit` 只登记 CAN2 接收；显式选择 V236/V240 和实际 AckID，只填节点 ID/协议版本时进入只读轮询（`0x9A/0x9C/0x92/0x94/0x90` 与 V2.40 `0x40` 只读参数），不发送 `0x88/0x80/0x81/0xA2/0xA4`。完整运动参数填写后才允许速度/位置输出。详细字段、双编码器结论和测试见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。
 
-以下表格仅记录旧 `LKMGFeedbackRegister/Decode` 的显式V236被动兼容接口和对应测试，不是V240或当前主动驱动的通用参数表。其66/4096电流比例不能代替新驱动的实机 `current_a_per_lsb`；旧确认位也不证明独立双路编码器映射。
+| 命令/字段 | 解析与物理意义 |
+| --- | --- |
+| `0x9A` | S8 温度、U16 母线电压 0.01V、S16 母线电流 0.01A；V236 Byte6 状态/Byte7 8位故障；V240 Byte6 高4位状态/低4位与Byte7 合12位故障 |
+| `0x9C` 与 A1..A8 控制回复 | S8 温度、S16 Iq原始LSB、S16 电机侧速度 °/s、U16 编码器位置字段；Iq 按配置 `current_a_per_lsb` 换算，编码器位置不发布为输出轴位置 |
+| `0x90` | V236：三个14位字段（修正位置/原始/零偏）；V240：选择器0修正/1原始 + U32 模组编码器值（无通用单位） |
+| `0x92` | Byte1..7 S56 电机侧多圈角，bit55 符号扩展，0.01°/LSB；输出轴位置按 `方向/减速比` 换算并扣零点 |
+| `0x94` | Byte4..7 U32 单圈角，0.01°/LSB，范围 `0..36000*R-1`，只读诊断保留 |
+| `0x40` | V240 参数子帧：Byte1 低4位类型/高4位状态，Byte2..3 参数ID，Byte4..7 原始值；仅停止/只读状态白名单只读查询 |
 
-CAN2 的 `LKMGFeedbackRegister()` 仅登记接收过滤器。当前驱动接受 `0x9A`、`0x9C`、`0x90`、`0x92`、`0x94` 的 8 B 候选应答，并分别记录原始数据与接收时间。查询与应答共用 CAN ID，只有命令字、其他字节全零的帧记为歧义帧。对应字段计数和时间戳保持在最后一次可信候选数据上。
+`lk_feedback.c` 只提供显式版本解析 `LKMGFeedbackDecodeVersion`；旧被动 `LKMGFeedbackRegister/Decode`、零载荷歧义逻辑及硬编码 `66/4096` 比例已删除。`tests/test_mg_control.c` 覆盖 V236/V240 字段、0x92 符号扩展、只读轮询、参数查询、单位换算、启停/失能、反馈失联与联锁；实际硬件配置保持未配置值。
 
-| 命令 | 已实现解析 | SI 数据有效条件 |
-| --- | --- | --- |
-| `0x9A` | 温度、电压、电流、状态、故障位 | 母线电流按 0.01 A/LSB 转换，温度与故障位有效 |
-| `0x9C` | 温度、转矩电流、速度、单个编码器字段 | 转矩电流按 66/4096 A/LSB，速度从 deg/s 转为 rad/s |
-| `0x90` | DATA2/4/6 的小端 uint16 编码位置、原始值、零偏 | 实物核实字段与输出编码器对应关系后，配置 `MC02_MG_OUTPUT_ENCODER_CONFIRMED` 和 `MC02_MG_ENCODER_COUNTS` |
-| `0x92` | DATA1–7 的有符号 56 bit 多圈电机角度，按位 55 符号扩展至 int64 | `MC02_MG_ANGLE_FEEDBACK_CONFIRMED=1` 后按 0.01 度/LSB 转为 rad |
-| `0x94` | DATA4–7 的小端 uint32 单圈电机角度 | 使用同一角度反馈确认开关，0.01 度/LSB 转为 rad |
-
-`0x92/0x94` 的 SI 字段保留协议的电机角度定义和顺时针正方向。实际输出轴的减速比、方向与机械零位需在应用配置中明确。`0x9C` 的编码器字段仅保留原始值。每次统一反馈只为当前帧携带的字段设置有效位，其他字段的数据来源可由原始命令字辨认。
-
-本地 `20260326142653f.pdf` 为瓴控 CAN V2.36，页 16 与 18 已渲染核对，SHA-256 为 `1b6a31ab4a26a0073de4abfc6b113dd8a321220e73287200a3c7d932eb7d73b6`。该通用协议只有单个编码器字段的说明，独立的 18 bit 电机端和 14 bit 输出端读回映射仍需对应固件资料或被动实测确认。`dual_encoder_valid` 默认保持 false。该目录的 `20260609135514f.pdf` 适用于 MS40–MS120，MG 适配依据使用前述 CAN 文档。早期平台阶段官网HTTPS查询失败；本轮已通过HTTP核对V2.40及型号资料，详见MG协议研究记录。[原厂下载入口](https://www.lkmotor.cn/Download.aspx?ClassID=21)
-
-`tests/test_lk_feedback.c` 验证新旧报文、负多圈角度、56 bit 极值、零载荷歧义帧、统一反馈发布、隔离状态和过期数据。默认构建与 `tests/fixtures/mg_feedback_profile.h` 的合成转换配置分别执行，实际硬件配置保持待确认值。
+本地 `20260326142653f.pdf` 为瓴控 CAN V2.36（SHA-256 `1b6a31ab4a26a0073de4abfc6b113dd8a321220e73287200a3c7d932eb7d73b6`）；V2.40 协议（`20261207174955f.pdf`，SHA-256 `6794a4195f78e38e85bc70b50c3555ecfb724732f3e5e1085c406deb2b7e35c2`）和 MG40~50 手册从官网缓存核对。本地 `20260609135514f.pdf` 是 MS40~MS120 手册，已排除。两版均未提供独立主/副编码器实时角字段。

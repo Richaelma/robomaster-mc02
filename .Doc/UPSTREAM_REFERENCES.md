@@ -1,7 +1,7 @@
 <!-- @file UPSTREAM_REFERENCES.md；本项目文档。
 Copyright (c) 2026 Richaelma.
 @last_modified_by Richaelma
-@last_modified 2026-12-12
+@last_modified 2026-12-15
 适用现有仓库许可；文内引用和第三方声明保持各自归属。 -->
 # 上游与协议依据
 
@@ -52,7 +52,7 @@ Copyright (c) 2026 Richaelma.
 | `裁判系统/RoboMaster 2027 机甲大师高校系列赛通信协议 V1.0.0（20261029）.pdf` | `109a5e2a82afd3f253a5ac15aef7bb5e0aa354c6b41e3a6ceca7fed889e619e1` |
 | dmBots 通用驱动 V1.4 PDF，对应上述固定提交的 Git blob | `58011c48d3737a3a5ce8d791738d5afb9522c2a96d3adde336555e0667b1bfb1` |
 
-本轮通过厂家HTTP官网读取了 [CAN V2.40](http://www.lkmotor.cn/upload/20261207174955f.pdf)、MG专用手册和型号原图，补齐V236/V240状态与0x90字段差异，并实现88/A2/A4/81主动链路。厂家确认电机端18位主编码器与减速机端14位辅助编码器，仍未公开两者独立实时CAN映射。0x92/R只是电机角推导的输出坐标，`dual_encoder_valid`保持false；实机固件仍须读回。实际文件、页码、SHA和许可见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。目录中的 `20260609135514f.pdf` 为MS40–MS120手册，已排除作为MG依据。
+此前已通过厂家HTTP官网读取 [CAN V2.40](http://www.lkmotor.cn/upload/20261207174955f.pdf)、MG专用手册和型号原图，补齐V236/V240状态与0x90字段差异，并实现88/A2/A4/81主动链路。本轮复核双编码器资料：厂家确认电机端18位主编码器与减速机端14位辅助编码器，V2.40新增0x20主副编码器对齐及关联参数，但两版协议仍未公开两者独立实时CAN映射。0x92/R只是电机角推导的输出坐标；0x90/0x94仅作原始诊断；实机固件仍须读回。实际文件、页码、SHA和许可见 [MG_PROTOCOL_RESEARCH](MG_PROTOCOL_RESEARCH.md)。目录中的 `20260609135514f.pdf` 为MS40–MS120手册，已排除作为MG依据。
 
 本轮还阅读 Meta-Embedded-NG 固定提交 `a0ebb9596b9cf5a827140eb4209af1628ea67525` 的 `module/motor/DMmotor/dmmotor.c/.h` 与 `application/gimbal/2yaw_gimbal.c`（MIT），核对MIT打包、串级控制和旋转基座角速度补偿分工。未复制参考车PID、量程、零位或自动使能行为。主动控制采用决策与调用链见 [MOTOR_CONTROL_CHAIN](MOTOR_CONTROL_CHAIN.md)。
 

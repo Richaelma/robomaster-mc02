@@ -162,7 +162,7 @@ modules/BMI088/bmi088.c \
 modules/referee/referee_UI.c \
 modules/referee/referee_task.c \
 modules/motor/HTmotor/HT04.c \
-modules/motor/LKmotor/LK9025.c \
+reference/lk9025/LK9025.c \
 modules/motor/step_motor/step_motor.c \
 modules/motor/servo_motor/servo_motor.c \
 modules/can_comm/can_comm.c \
@@ -186,6 +186,18 @@ J4310_HAL = stm32h7xx_hal stm32h7xx_hal_cortex stm32h7xx_hal_fdcan \
 C_SOURCES = bench/j4310/j4310_bench_main.c modules/motor/DMmotor/dm_feedback.c \
             Core/Src/system_stm32h7xx.c \
             $(addprefix Drivers/STM32H7xx_HAL_Driver/Src/,$(addsuffix .c,$(J4310_HAL)))
+endif
+ifeq ($(BENCH),mg4005)
+# 独立 MG4005E-i10 台架镜像：默认只读诊断，运动模式需显式编译参数。
+TARGET = MC02_MG4005_BENCH
+BUILD_DIR = build/mg4005-bench
+ASM_SOURCES = startup_stm32h723xx.s
+MG4005_HAL = stm32h7xx_hal stm32h7xx_hal_cortex stm32h7xx_hal_fdcan \
+             stm32h7xx_hal_gpio stm32h7xx_hal_rcc stm32h7xx_hal_rcc_ex
+C_SOURCES = bench/mg4005/mg4005_bench_main.c \
+            modules/motor/LKmotor/mg_motor.c modules/motor/LKmotor/lk_feedback.c \
+            modules/motor/motor_manager.c Core/Src/system_stm32h7xx.c \
+            $(addprefix Drivers/STM32H7xx_HAL_Driver/Src/,$(addsuffix .c,$(MG4005_HAL)))
 endif
 
 
@@ -356,14 +368,14 @@ LDSCRIPT = STM32H723VGTx_FLASH.ld
 # libraries
 LIBS = -lc -lm -lnosys -larm_cortexM7lfdp_math
 LIBDIR = -LDrivers/CMSIS/DSP/Lib/GCC
-ifeq ($(BENCH),j4310)
+ifneq ($(filter j4310 mg4005,$(BENCH)),)
 LIBS = -lc -lm -lnosys
 LIBDIR =
 endif
 LDFLAGS = $(MCU) -specs=nano.specs -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(BUILD_DIR)/$(TARGET).map,--cref -Wl,--gc-sections,--print-memory-usage
 
 # default action: build all
-ifeq ($(BENCH),j4310)
+ifneq ($(filter j4310 mg4005,$(BENCH)),)
 all: $(BUILD_DIR)/$(TARGET).elf
 else
 all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET).bin
