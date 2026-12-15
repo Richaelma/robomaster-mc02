@@ -7,7 +7,7 @@
  * 反馈转子RPM转换deg/s，MCU速度PID输出电流计数；CAN字段和许可记录见.Doc/UPSTREAM_REFERENCES.md。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #include "dji_motor.h"
 #include "general_def.h"
@@ -20,9 +20,11 @@
 
 static uint8_t idx = 0; // register idx,是该文件的全局电机索引,在注册时使用
 /* 主动和只收实例分别保存在静态池，登记后地址稳定，运行期不分配内存。 */
-static DJIMotorInstance motor_storage[DJI_MOTOR_CNT];
-static DJIMotorInstance feedback_storage[DJI_MOTOR_CNT];
-static uint8_t feedback_count;
+
+/*静态内存分配*/
+static DJIMotorInstance motor_storage[DJI_MOTOR_CNT]; //主动电机实例存储区
+static DJIMotorInstance feedback_storage[DJI_MOTOR_CNT]; //独立反馈实例存储区
+static uint8_t feedback_count; //反馈实例计数
 static DJIMotorInstance *dji_motor_instance[DJI_MOTOR_CNT] = {NULL}; // 会在control任务中遍历该指针数组进行pid计算
 
 
@@ -64,6 +66,9 @@ static CANInstance sender_assignment[6] = {
 
 #endif
 
+
+
+
 /**
  * @brief 与发送组一一对应的启用标志，确认是否有主动电机登记,防止发送空帧,此变量将在DJIMotorControl()使用
  *        flag的初始化在 MotorSenderGrouping()中进行
@@ -102,6 +107,38 @@ static bool MotorSenderGrouping(DJIMotorInstance *motor, CAN_Init_Config_s *conf
  * @note P630依据9178e8f：D0..1 U16角度8192格，D2..3 S16机械RPM，D4..5 S16电流计数，均大端；
  * D6 S8为电机/电调较高温度°C，D7故障码。电流20/16384 A每计数，位置有效还需编码器确认。
  */
+/**
+ * @brief CAN 中断解析电机反馈数据
+ *
+ *        ┌────────────────────────────┐
+ *        │      CAN 接收电调反馈      │
+ *        └─────────────┬──────────────┘
+ *                      ↓
+ *        ┌────────────────────────────┐
+ *        │    DecodeDJIMotor 回调     │
+ *        └─────────────┬──────────────┘
+ *                      ↓
+ *        ┌────────────────────────────┐
+ *        │      查找对应电机实例      │
+ *        └─────────────┬──────────────┘
+ *                      ↓
+ *        ┌────────────────────────────┐
+ *        │      解析并更新测量值      │
+ *        └─────────────┬──────────────┘
+ *                      ↓
+ *        ┌────────────────────────────┐
+ *        │      速度与电流滤波        │
+ *        └─────────────┬──────────────┘
+ *                      ↓
+ *        ┌────────────────────────────┐
+ *        │      更新在线及故障状态    │
+ *        └─────────────┬──────────────┘
+ *                      ↓
+ *        ┌────────────────────────────┐
+ *        │   向 MotorManager 发布反馈 │
+ *        └────────────────────────────┘
+ */
+
 static void DecodeDJIMotor(CANInstance *_instance)
 {
     // 这里对can instance的id进行了强制转换,从而获得电机的instance实例地址
@@ -182,6 +219,10 @@ static void DJIMotorLostCallback(void *motor_ptr)
                motor->motor_can_instance->tx_id);
     (void)motor;
 }
+
+
+
+
 
 // 电机初始化,返回一个电机实例
 /**

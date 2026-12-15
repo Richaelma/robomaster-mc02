@@ -5,7 +5,7 @@
  * 仅提供目标模块在PC编译所需的最小声明/行为，不是STM32驱动或实物时序实现。
  * @copyright Copyright (c) 2026 Richaelma.
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #pragma once
 
@@ -45,7 +45,7 @@ enum {
     FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_ESI_ACTIVE, FDCAN_BRS_OFF,
     FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, FDCAN_FILTER_DUAL,
     FDCAN_FILTER_TO_RXFIFO0, FDCAN_FILTER_TO_RXFIFO1, FDCAN_RX_FIFO0, FDCAN_RX_FIFO1,
-    FDCAN_RX_FIFO_OVERWRITE, FDCAN_REJECT, FDCAN_REJECT_REMOTE,
+    FDCAN_RX_FIFO_BLOCKING, FDCAN_RX_FIFO_OVERWRITE, FDCAN_REJECT, FDCAN_REJECT_REMOTE,
 };
 
 enum {

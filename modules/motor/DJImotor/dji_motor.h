@@ -15,31 +15,31 @@
  * 实例初始化保持停止，零位/实物参数不能从参考机器复制，不会自动执行机械校准。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 
 #ifndef DJI_MOTOR_H
 #define DJI_MOTOR_H
 
-#include "bsp_can.h"
-#include "controller.h"
-#include "motor_def.h"
-#include "stdint.h"
-#include "daemon.h"
+#include "bsp_can.h"    //	CAN 通信底层封装
+#include "controller.h"    //PID 等控制器定义
+#include "motor_def.h"  //电机类型、闭环类型、反馈类型等定义
+#include "stdint.h"     //标准整数类型定义
+#include "daemon.h"     //设备在线状态监测
 
 #define DJI_MOTOR_CNT 12
 #define DJI_M3508_MAX_CURRENT_COMMAND 16384U
 
 /* 滤波系数设置为1的时候即关闭滤波 */
-#define SPEED_SMOOTH_COEF 0.85f      // 最好大于0.85
-#define CURRENT_SMOOTH_COEF 0.9f     // 必须大于0.9
+#define SPEED_SMOOTH_COEF 0.85f      // 速度反馈平滑系数，最好大于0.85
+#define CURRENT_SMOOTH_COEF 0.9f     // 电流反馈平滑系数，必须大于0.9
 #define ECD_ANGLE_COEF_DJI 0.043945f // (360/8192),将编码器值转化为角度制
 
 /* DJI电机CAN反馈信息*/
 typedef struct
 {
     uint16_t last_ecd;        // 上一次读取的编码器值
-    uint16_t ecd;             // 0-8191,刻度总共有8192格
+    uint16_t ecd;             // 当前编码器读数，0-8191,刻度总共有8192格
     float angle_single_round; // 单圈角度
     float speed_aps;          // 角速度,单位为:度/秒
     int16_t real_current;     // 实际电流
@@ -55,11 +55,11 @@ typedef struct
  */
 typedef struct
 {
-    DJI_Motor_Measure_s measure;            // 电机测量值
-    Motor_Control_Setting_s motor_settings; // 电机设置
-    Motor_Controller_s motor_controller;    // 电机控制器
+    DJI_Motor_Measure_s measure;            // 电机测量值（位置、速度、电流、温度）
+    Motor_Control_Setting_s motor_settings; // 电机设置（方向、反馈来源、闭环类型）
+    Motor_Controller_s motor_controller;    // 电机控制器（PID 控制器及相关运行状态）
 
-    CANInstance *motor_can_instance; // 电机CAN实例
+    CANInstance *motor_can_instance; // 电机CAN实例，关联底层通信对象
     // 分组发送设置
     uint8_t sender_group;
     uint8_t message_num;
@@ -71,9 +71,9 @@ typedef struct
     uint32_t feed_cnt;
     float dt;
 
-    uint16_t current_command_limit;
-    uint32_t feedback_timeout_ms;
-    uint32_t command_timeout_ms;
+    uint16_t current_command_limit;     //电流指令上限
+    uint32_t feedback_timeout_ms;      //反馈数据期限
+    uint32_t command_timeout_ms;        //指令数据期限
     volatile uint32_t last_feedback_ms;
     uint32_t last_command_ms;
     volatile uint8_t feedback_seen;

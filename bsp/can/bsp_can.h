@@ -3,9 +3,10 @@
  * @brief CAN实例、登记配置及总线诊断接口。
  * @details
  * 当前H723使用FDCAN外设发送经典标准帧；tx/rx_buff是8字节，回调在接收ISR执行。
+ * RX FIFO采用阻塞模式，满时硬件丢新帧，HAL_FDCAN_RxFifo0/1Callback记录MESSAGE_LOST通知。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 #ifndef BSP_CAN_H
 #define BSP_CAN_H
@@ -102,22 +103,23 @@ typedef struct
 CANInstance *CANRegister(CAN_Init_Config_s *config);
 
 /* One row per CAN1/2/3. Counters remain available in Ozone. */
+/* 统计口径：均为各总线独立累计/快照，溢出按uint32_t自然回绕；无效句柄或NULL调用不归属具体总线。 */
 typedef struct
 {
-    uint32_t registration_errors;
-    uint32_t init_errors;
-    uint32_t tx_errors;
-    uint32_t rx_errors;
-    uint32_t rx_frames;
-    uint32_t rx_lost;
-    uint32_t invalid_frames;
-    uint32_t bus_off_events;
-    uint32_t recovery_attempts;
-    uint32_t last_hal_error;
-    uint32_t tx_error_count;
-    uint32_t rx_error_count;
-    uint8_t started;
-    uint8_t bus_off;
+    uint32_t registration_errors; // CANRegister失败累计：实例池/过滤器容量不足、ID超范围、同总线重复rx_id、HAL过滤器配置失败；总线未启动返回NULL不计入
+    uint32_t init_errors;         // CANServiceInit单路失败累计：FIFO/全局过滤配置、HAL启动或通知使能失败；后续重试失败继续累加
+    uint32_t tx_errors;           // 发送拒绝/失败累计：bus-off或恢复中拦截、TX FIFO无空位且超时、HAL入队失败、CANSetDLC长度>8
+    uint32_t rx_errors;           // HAL_FDCAN_GetRxMessage读取失败次数 + HAL_FDCAN_ErrorCallback回调次数；后者包含HAL报告的总线/协议错误，不限于接收
+    uint32_t rx_frames;           // 通过格式检查的接收帧累计（标准数据帧且DLC 0..8）；在匹配登记实例前递增，包含未匹配RX ID的帧
+    uint32_t rx_lost;             // FIFO MESSAGE_LOST中断通知次数；多帧丢失可能合并为一次通知，不能当作精确丢帧数
+    uint32_t invalid_frames;      // HAL成功读出但IdType非标准、为远程帧或DLC>8的帧累计
+    uint32_t bus_off_events;      // 观测到bus-off进入（上升沿）的累计次数；ISR或Safety轮询先观测均只计一次，恢复后再次进入重新计数
+    uint32_t recovery_attempts;   // 处于待恢复状态时CANServiceTask执行恢复分支的周期次数（含Stop/Start重试等待），非Stop/Start调用次数或成功次数
+    uint32_t last_hal_error;      // 最近一次HAL_FDCAN_ErrorCallback看到的hfdcan->ErrorCode快照
+    uint32_t tx_error_count;      // 最近一次CANServiceTask从HAL读取的硬件发送错误计数TEC快照
+    uint32_t rx_error_count;      // 最近一次CANServiceTask从HAL读取的硬件接收错误计数REC快照
+    uint8_t started;              // 该路完成配置、启动和通知使能后为1；失败保持0，待后续CANServiceInit重试
+    uint8_t bus_off;              // 最近一次ISR/Safety轮询观测到的硬件bus-off状态
 } CANBusDiagnostics;
 
 extern volatile CANBusDiagnostics mc02_can_diagnostics[DEVICE_CAN_CNT];

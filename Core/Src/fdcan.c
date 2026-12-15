@@ -4,6 +4,9 @@
   * @file    fdcan.c
   * @brief   This file provides code for the configuration
   *          of the FDCAN instances.
+  * @modified_by Richaelma
+  * @last_modified_by Richaelma
+  * @last_modified 2026-12-15
   ******************************************************************************
   * @attention
   *
@@ -44,7 +47,7 @@ void MX_FDCAN1_Init(void)
   hfdcan1.Init.Mode = FDCAN_MODE_NORMAL;
   hfdcan1.Init.AutoRetransmission = DISABLE;
   hfdcan1.Init.TransmitPause = DISABLE;
-  hfdcan1.Init.ProtocolException = ENABLE;
+  hfdcan1.Init.ProtocolException = DISABLE;
   hfdcan1.Init.NominalPrescaler = 3;
   hfdcan1.Init.NominalSyncJumpWidth = 1;
   hfdcan1.Init.NominalTimeSeg1 = 29;

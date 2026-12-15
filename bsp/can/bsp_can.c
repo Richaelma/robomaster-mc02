@@ -3,10 +3,12 @@
  * @brief MC02三路经典CAN静态登记、FIFO分发与bus-off服务。
  * @details
  * 模块启动期登记句柄/ID/回调，ISR清空FIFO并分发，Safety 10 ms执行恢复。
- * HAL原始DLC处理与当前库版本匹配；更换HAL需重新核对，应用运动故障不由恢复服务清除。
+ * RX FIFO使用阻塞模式（满时硬件丢弃新帧），避开当前仓库HAL V1.11.1覆盖模式下的
+ * GetRxMessage索引缺陷；HAL原始DLC处理与当前库版本匹配，更换HAL需重新核对。
+ * 应用运动故障不由恢复服务清除。
  * @modified_by Richaelma
  * @last_modified_by Richaelma
- * @last_modified 2026-12-12
+ * @last_modified 2026-12-15
  */
 /* Based on the YueLu CAN service. MC02 uses classic CAN on all three buses. */
 #include "bsp_can.h"
@@ -18,6 +20,7 @@ static uint8_t instance_count;
 static uint8_t filter_count[DEVICE_CAN_CNT];
 static uint8_t service_initialized;
 static uint8_t recovery_pending[DEVICE_CAN_CNT];
+static uint8_t bus_off_latched[DEVICE_CAN_CNT];
 static FDCAN_HandleTypeDef *const buses[] = {&hfdcan1, &hfdcan2, &hfdcan3};
 volatile CANBusDiagnostics mc02_can_diagnostics[DEVICE_CAN_CNT];
 
@@ -30,32 +33,74 @@ static int BusIndex(FDCAN_HandleTypeDef *handle)
 }
 
 /**
+ * @brief 统一更新硬件bus-off状态；首次观测到bus-off时累计事件并请求恢复。
+ * @note ISR与Safety轮询共同调用，短临界区避免两者交错时重复累计事件。
+ */
+static void UpdateBusOff(unsigned bus, uint8_t active)
+{
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (active)
+    {
+        if (!bus_off_latched[bus])
+        {
+            bus_off_latched[bus] = 1;
+            ++diagnostics->bus_off_events;
+            recovery_pending[bus] = 1;
+        }
+    }
+    else if (!recovery_pending[bus])
+    {
+        bus_off_latched[bus] = 0;
+    }
+    diagnostics->bus_off = active;
+    __set_PRIMASK(mask);
+}
+
+/**
  * @brief 首次登记时启动三路CAN服务和通知。
  * @note 已完成Cube外设初始化后调用，采用经典帧/标准ID/远程帧拒绝，不改变物理总线分配。
+ *       某路失败保持started=0并累计init_errors；后续调用只重试未启动总线，
+ *       全部成功后才置完整初始化标志service_initialized。
  */
 void CANServiceInit(void)
 {
     if (service_initialized)
         return;
-    service_initialized = 1;
     const uint32_t interrupts = FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_RX_FIFO0_MESSAGE_LOST |
                                 FDCAN_IT_RX_FIFO1_NEW_MESSAGE | FDCAN_IT_RX_FIFO1_MESSAGE_LOST |
                                 FDCAN_IT_BUS_OFF;
+    uint8_t all_started = 1;
     for (unsigned i = 0; i < DEVICE_CAN_CNT; ++i)
     {
+        volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[i];
+        if (diagnostics->started)
+            continue;
         FDCAN_HandleTypeDef *can = buses[i];
-        if (HAL_FDCAN_ConfigRxFifoOverwrite(can, FDCAN_RX_FIFO0, FDCAN_RX_FIFO_OVERWRITE) != HAL_OK ||
-            HAL_FDCAN_ConfigRxFifoOverwrite(can, FDCAN_RX_FIFO1, FDCAN_RX_FIFO_OVERWRITE) != HAL_OK ||
+        /* 阻塞模式：FIFO满时硬件丢弃新帧并触发MESSAGE_LOST。
+         * 当前HAL V1.11.1在覆盖模式下GetRxMessage的索引修正分支恒假，
+         * 未升级HAL前保持阻塞模式，避免满队列读取时混用不同帧的头与载荷。 */
+        if (HAL_FDCAN_ConfigRxFifoOverwrite(can, FDCAN_RX_FIFO0, FDCAN_RX_FIFO_BLOCKING) != HAL_OK ||
+            HAL_FDCAN_ConfigRxFifoOverwrite(can, FDCAN_RX_FIFO1, FDCAN_RX_FIFO_BLOCKING) != HAL_OK ||
             HAL_FDCAN_ConfigGlobalFilter(can, FDCAN_REJECT, FDCAN_REJECT,
                                         FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK ||
-            HAL_FDCAN_Start(can) != HAL_OK ||
-            HAL_FDCAN_ActivateNotification(can, interrupts, 0) != HAL_OK)
+            HAL_FDCAN_Start(can) != HAL_OK)
         {
-            ++mc02_can_diagnostics[i].init_errors;
+            ++diagnostics->init_errors;
+            all_started = 0;
             continue;
         }
-        mc02_can_diagnostics[i].started = 1;
+        if (HAL_FDCAN_ActivateNotification(can, interrupts, 0) != HAL_OK)
+        {
+            ++diagnostics->init_errors;
+            HAL_FDCAN_Stop(can);
+            all_started = 0;
+            continue;
+        }
+        diagnostics->started = 1;
     }
+    service_initialized = all_started;
 }
 
 /**
@@ -64,6 +109,8 @@ void CANServiceInit(void)
  */
 CANInstance *CANRegister(CAN_Init_Config_s *config)
 {
+    if (!config)
+        return NULL;
     int bus = BusIndex(config->can_handle);
     if (bus < 0)
         return NULL;
@@ -123,7 +170,11 @@ CANInstance *CANRegister(CAN_Init_Config_s *config)
  */
 uint8_t CANTransmit(CANInstance *instance, float timeout)
 {
+    if (!instance)
+        return 0;
     int bus = BusIndex(instance->can_handle);
+    if (bus < 0)
+        return 0;
     volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
     if (diagnostics->bus_off || recovery_pending[bus])
     {
@@ -149,9 +200,14 @@ uint8_t CANTransmit(CANInstance *instance, float timeout)
 
 void CANSetDLC(CANInstance *instance, uint8_t length)
 {
+    if (!instance)
+        return;
+    int bus = BusIndex(instance->can_handle);
+    if (bus < 0)
+        return;
     if (length > 8u)
     {
-        ++mc02_can_diagnostics[BusIndex(instance->can_handle)].tx_errors;
+        ++mc02_can_diagnostics[bus].tx_errors;
         return;
     }
     instance->txconf.DataLength = DLC_LookUp_Table[length];
@@ -161,9 +217,9 @@ void CANSetDLC(CANInstance *instance, uint8_t length)
  * @brief 在IRQ内清空指定FIFO并按句柄/标准ID分发完整帧。
  * @note HAL可先复制完整DLC，因此本地64 B承接后才拒绝超8 B/非标准/远程帧；驱动回调不可阻塞。
  */
-static void ReceiveFIFO(FDCAN_HandleTypeDef *can, uint32_t fifo)
+static void ReceiveFIFO(FDCAN_HandleTypeDef *can, uint32_t fifo, unsigned bus)
 {
-    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[BusIndex(can)];
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
     FDCAN_RxHeaderTypeDef header;
     /* HAL copies the full DLC before this layer can reject non-classic frames. */
     uint8_t data[64];
@@ -202,9 +258,12 @@ static void ReceiveFIFO(FDCAN_HandleTypeDef *can, uint32_t fifo)
  */
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
+    int bus = BusIndex(can);
+    if (bus < 0)
+        return;
     if (interrupts & FDCAN_IT_RX_FIFO0_MESSAGE_LOST)
-        ++mc02_can_diagnostics[BusIndex(can)].rx_lost;
-    ReceiveFIFO(can, FDCAN_RX_FIFO0);
+        ++mc02_can_diagnostics[bus].rx_lost;
+    ReceiveFIFO(can, FDCAN_RX_FIFO0, (unsigned)bus);
 }
 
 /**
@@ -213,34 +272,34 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
  */
 void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
+    int bus = BusIndex(can);
+    if (bus < 0)
+        return;
     if (interrupts & FDCAN_IT_RX_FIFO1_MESSAGE_LOST)
-        ++mc02_can_diagnostics[BusIndex(can)].rx_lost;
-    ReceiveFIFO(can, FDCAN_RX_FIFO1);
+        ++mc02_can_diagnostics[bus].rx_lost;
+    ReceiveFIFO(can, FDCAN_RX_FIFO1, (unsigned)bus);
 }
 
 /**
- * @brief 在IRQ记录bus-off事件并置恢复请求。
+ * @brief 在IRQ记录bus-off状态，事件上升沿由UpdateBusOff统一累计并置恢复请求。
  * @note 不在ISR阻塞恢复，设备驱动同时观察事件计数以锁存运动故障。
  */
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 {
     int bus = BusIndex(can);
-    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
+    if (bus < 0)
+        return;
     FDCAN_ProtocolStatusTypeDef status;
     if ((interrupts & FDCAN_IT_BUS_OFF) && HAL_FDCAN_GetProtocolStatus(can, &status) == HAL_OK)
-    {
-        if (status.BusOff && !diagnostics->bus_off)
-        {
-            ++diagnostics->bus_off_events;
-            recovery_pending[bus] = 1;
-        }
-        diagnostics->bus_off = status.BusOff;
-    }
+        UpdateBusOff((unsigned)bus, status.BusOff != 0u);
 }
 
 void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef *can)
 {
-    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[BusIndex(can)];
+    int bus = BusIndex(can);
+    if (bus < 0)
+        return;
+    volatile CANBusDiagnostics *diagnostics = &mc02_can_diagnostics[bus];
     diagnostics->last_hal_error = can->ErrorCode;
     ++diagnostics->rx_errors;
 }
@@ -263,7 +322,7 @@ void CANServiceTask(void)
         }
         FDCAN_ProtocolStatusTypeDef status;
         if (HAL_FDCAN_GetProtocolStatus(buses[i], &status) == HAL_OK)
-            mc02_can_diagnostics[i].bus_off = status.BusOff;
+            UpdateBusOff(i, status.BusOff != 0u);
         if (recovery_pending[i])
         {
             ++mc02_can_diagnostics[i].recovery_attempts;
